@@ -1,3 +1,13 @@
+x-app: &app
+  image: oncall-copilot:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+  env_file:
+    - .env
+  environment:
+    DATABASE_URL: "postgresql://postgres:dev@db:5432/oncall"
+
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -5,7 +15,7 @@ services:
       POSTGRES_PASSWORD: dev
       POSTGRES_DB: oncall
     ports:
-      - "5433:5432"
+      - "${DB_PORT:-5433}:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -14,24 +24,35 @@ services:
       timeout: 3s
       retries: 10
 
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: "postgresql://postgres:dev@db:5432/oncall"
-    ports:
-      - "${API_PORT:-8000}:8000"
+  index:
+    <<: *app
+    command:
+      - sh
+      - -c
+      - /app/.venv/bin/python scripts/fetch_corpus.py && /app/.venv/bin/python scripts/ingest.py
+    healthcheck:
+      disable: true
     volumes:
-      - ./data/corpus:/app/data/corpus:ro
+      - corpus_raw:/app/data/corpus/raw
       - model_cache:/app/.cache
     depends_on:
       db:
         condition: service_healthy
+
+  api:
+    <<: *app
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - model_cache:/app/.cache
+    depends_on:
+      db:
+        condition: service_healthy
+      index:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
   db_data:
+  corpus_raw:
   model_cache:

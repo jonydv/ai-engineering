@@ -1,6 +1,6 @@
 # On-call Copilot
 
-An incident copilot in the making: retrieval over operational runbooks and Kubernetes documentation, tool-using agents and an LLM gateway.
+An incident copilot: it answers questions from operational runbooks and Kubernetes documentation with verified citations, and investigates simulated incidents with an agent that needs approval before it changes anything.
 
 ## Status
 
@@ -14,7 +14,7 @@ Everything in the request path runs on real components. The production environme
 | MCP | Official SDK over stdio and streamable HTTP | |
 | Gateway | API key, rate limit, daily budget, exact cache, secret redaction | Shared state across replicas |
 | Guardrails | Regex rules and a local injection classifier, measured | Many third-party attacks still pass |
-| Observability | Langfuse traces and feedback, tested against an in-memory exporter | Verification against a Langfuse project |
+| Observability | Langfuse traces and feedback | Token usage and feedback not yet checked in a live project |
 
 ```mermaid
 flowchart LR
@@ -168,6 +168,27 @@ uv run python evals/answers/label.py score evals/answers/results/<model>.jsonl
 
 ## Quickstart
 
+Requires Docker.
+
+```bash
+cp .env.example .env
+```
+
+In `.env`, set `LLM_API_KEY` (an [OpenRouter key](https://openrouter.ai/keys), or any OpenAI-compatible provider through `LLM_BASE_URL` and the model names) and `API_KEY`, a password of your choice that every endpoint except `/health` and the page itself requires. Then:
+
+```bash
+docker compose up --build -d
+```
+
+The first start downloads the corpus and the models and embeds 356 documents on CPU, which takes several minutes. `docker compose logs -f index` shows the progress. Later starts only process changed documents.
+
+Open http://localhost:8000 and paste your `API_KEY`. If a port is taken, set `API_PORT` or `DB_PORT`.
+
+- The API container uses about 1.5 GB of memory with the classifier loaded. Set `INJECTION_CLASSIFIER_ENABLED=false` to run with the regex rules only.
+- The rate limit and the cache live in process memory, so run a single replica.
+
+## Development
+
 Requires [uv](https://docs.astral.sh/uv/), Git and Docker.
 
 ```bash
@@ -175,43 +196,14 @@ uv sync --extra dev
 uv run python scripts/fetch_corpus.py
 docker compose up -d --wait db
 uv run python scripts/ingest.py
-uv run python evals/retrieval/run.py
+uv run uvicorn oncall.api.main:app
 ```
-
-The first ingestion downloads the models and embeds the whole corpus on CPU, which takes several minutes. Later runs only process changed documents.
 
 Tests start their own PostgreSQL container and use fake models:
 
 ```bash
 uv run pytest
 ```
-
-## Running the API
-
-The API calls a real model. Copy `.env.example` to `.env`, choose one provider block and set its key.
-
-| Provider | Where to get a key |
-| --- | --- |
-| Groq | https://console.groq.com/keys |
-| Google AI Studio | https://aistudio.google.com/apikey |
-| OpenRouter | https://openrouter.ai/keys |
-
-Set `API_KEY` too: every endpoint except `/health` and the page itself requires it.
-
-```bash
-uv run uvicorn oncall.api.main:app
-```
-
-Open http://localhost:8000 (with Docker, set `API_PORT` if 8000 is taken). The API container uses about 1.5 GB of memory with the classifier loaded. The first start downloads about 800 MB of models. Set `INJECTION_CLASSIFIER_ENABLED=false` to run with the regex rules only.
-
-With Docker, after fetching the corpus:
-
-```bash
-docker compose up --build -d
-docker compose exec api python scripts/ingest.py
-```
-
-The rate limit and the cache live in process memory, so run a single replica.
 
 ## Quality checks
 

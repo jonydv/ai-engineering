@@ -9,6 +9,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN apt-get update && apt-get install --yes --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 COPY pyproject.toml uv.lock README.md ./
@@ -17,9 +20,10 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY src/ ./src/
 COPY labs/llm-internals/src/ ./labs/llm-internals/src/
 COPY scripts/ ./scripts/
+COPY data/corpus/sources.json data/corpus/SOURCES.md ./data/corpus/
 RUN uv sync --frozen --no-dev
 
-RUN useradd --create-home --shell /bin/sh appuser && mkdir -p /app/.cache && chown -R appuser:appuser /app
+RUN useradd --create-home --shell /bin/sh appuser && mkdir -p /app/.cache /app/data/corpus/raw && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000
