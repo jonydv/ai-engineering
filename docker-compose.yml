@@ -1,28 +1,52 @@
 services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: oncall
+    ports:
+      - "5433:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d oncall"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   rag-api:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ai-portfolio-rag-api
     env_file:
       - .env
     environment:
-      APP_MODULE: "enterprise_rag.api:app"
+      APP_MODULE: "oncall.api.retrieval:app"
       PORT: "8001"
+      DATABASE_URL: "postgresql://postgres:dev@db:5432/oncall"
     ports:
       - "8001:8001"
+    volumes:
+      - ./data/corpus:/app/data/corpus:ro
+      - model_cache:/app/.cache
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   gateway-api:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ai-portfolio-gateway-api
     env_file:
       - .env
     environment:
-      APP_MODULE: "ai_gateway.api:app"
+      APP_MODULE: "oncall.api.gateway:app"
       PORT: "8004"
     ports:
       - "8004:8004"
     restart: unless-stopped
+
+volumes:
+  db_data:
+  model_cache:

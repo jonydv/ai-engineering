@@ -1,46 +1,71 @@
-# AI Engineering Portfolio
+# On-call Copilot
 
-Building blocks for an incident copilot: retrieval over runbooks, tool-using agents and an LLM gateway.
+An incident copilot in the making: retrieval over operational runbooks and Kubernetes documentation, tool-using agents and an LLM gateway.
 
 ## Status
 
-This is work in progress. The structure, interfaces and tests are real, but several AI components are still simulated so that everything runs offline and without API keys.
+Retrieval runs on real components and is measured. The agent, MCP and gateway parts are still simulated.
 
 | Area | Today | Planned |
 | --- | --- | --- |
-| LLM | Deterministic mock in tests and scripts; OpenAI-compatible client in the two APIs | Real model evaluations |
-| Embeddings | Feature hashing with a hand-written synonym list | Embedding model |
-| Reranker | Lexical overlap heuristic | Cross-encoder |
-| Vector index | In-memory NumPy implementations | PostgreSQL with pgvector |
-| RAG metrics | Lexical overlap scores | LLM judge validated against human labels |
+| Retrieval | PostgreSQL with pgvector and full-text search, RRF, ONNX embeddings and cross-encoder | Tuning driven by evals |
+| Answers | OpenAI-compatible client with verified citations | Real model evaluations |
 | Agents | Scripted responses | Native tool calling |
 | MCP | In-process JSON-RPC imitation, not the protocol | Official MCP SDK |
 | Guardrails | Regex baseline, easy to bypass | Layered permissions, approval and a classifier |
 | Costs | Illustrative prices | Provider usage data |
 
+The gateway does not yet sit in front of the retrieval and agent services.
+
+## Retrieval results
+
+Measured on 356 documents (3,572 chunks) with 60 answerable and 12 unanswerable questions in [`evals/retrieval/golden_qa.jsonl`](./evals/retrieval/golden_qa.jsonl). Latency is per query on a laptop CPU.
+
+| Mode | recall@5 | MRR | nDCG@10 | Latency |
+| --- | --- | --- | --- | --- |
+| Full-text | 0.692 | 0.535 | 0.591 | 18 ms |
+| Dense | 0.817 | 0.663 | 0.715 | 9 ms |
+| Hybrid (RRF), default | 0.767 | 0.691 | 0.718 | 27 ms |
+| Hybrid and cross-encoder | 0.783 | 0.651 | 0.695 | 796 ms |
+
+What these numbers say:
+
+- Hybrid ranks the right document slightly higher than dense search (MRR, nDCG), while dense search has better recall@5. With 60 questions, differences of a few points are one to three cases.
+- The `ms-marco-MiniLM-L-6-v2` cross-encoder does not pay for its latency on this corpus, so it is not used for ranking by default.
+- The same cross-encoder scores confidence for abstention. With the current threshold the default mode answers 98% of the answerable questions and abstains on 67% of the unanswerable ones. The misses are technical questions close to the corpus domain.
+- Chunking: a recursive Markdown splitter and fixed windows tie. A semantic splitter lost on every metric with seven times more chunks and was removed.
+- Ranking choices were tuned on these same questions, so treat the figures as optimistic.
+
 ## Layout
 
 | Path | Content |
 | --- | --- |
-| [`01-enterprise-knowledge-rag`](./01-enterprise-knowledge-rag) | Chunking, hybrid search, reranking, citations, abstention |
-| [`03-mcp-multiagent-ops`](./03-mcp-multiagent-ops) | Tools and agent loop for incident investigation |
-| [`04-ai-gateway-guardrails-llmops`](./04-ai-gateway-guardrails-llmops) | Gateway with guardrails, response cache, routing and traces |
-| [`labs/llm-internals`](./labs/llm-internals) | Attention, sampling, KV cache and quantization in NumPy |
-| `packages/shared` | LLM client, settings, token budgeting, traces |
-| `evals/` | Red-team data |
-
-The gateway does not yet sit in front of the retrieval and agent services.
+| `src/oncall/retrieval` | Corpus loading, chunking, ingestion, search, citations, metrics |
+| `src/oncall/agent`, `src/oncall/mcp_server` | Tools and agent loop for incident investigation |
+| `src/oncall/gateway` | Guardrails, response cache, routing |
+| `src/oncall/llm`, `src/oncall/core` | LLM client, settings, token budgeting, traces |
+| `data/corpus` | Corpus manifest and attribution |
+| `evals/` | Retrieval golden set, red-team data, cost comparison |
+| `labs/llm-internals` | Attention, sampling, KV cache and quantization in NumPy |
 
 ## Quickstart
 
-No API key is needed for tests and scripts.
+Requires [uv](https://docs.astral.sh/uv/), Git and Docker.
 
 ```bash
 uv sync --extra dev
+uv run python scripts/fetch_corpus.py
+docker compose up -d --wait db
+uv run python scripts/ingest.py
+uv run python evals/retrieval/run.py
+```
+
+The first ingestion downloads the models and embeds the whole corpus on CPU, which takes several minutes. Later runs only process changed documents.
+
+Tests start their own PostgreSQL container and use fake models:
+
+```bash
 uv run pytest
-uv run python 01-enterprise-knowledge-rag/scripts/run_eval.py
-uv run python 03-mcp-multiagent-ops/scripts/run_incident_demo.py
-uv run python 04-ai-gateway-guardrails-llmops/scripts/run_redteam.py
 ```
 
 ## Running the APIs
@@ -54,11 +79,16 @@ The APIs call a real model. Copy `.env.example` to `.env`, choose one provider b
 | OpenRouter | https://openrouter.ai/keys |
 
 ```bash
-uv run uvicorn enterprise_rag.api:app
-uv run uvicorn ai_gateway.api:app --port 8001
+uv run uvicorn oncall.api.retrieval:app
+uv run uvicorn oncall.api.gateway:app --port 8004
 ```
 
-With Docker: `docker compose up --build`.
+With Docker, after fetching the corpus:
+
+```bash
+docker compose up --build -d
+docker compose exec rag-api python scripts/ingest.py
+```
 
 The APIs have no authentication or rate limiting yet. Do not expose them publicly with a paid key.
 
@@ -74,4 +104,4 @@ uv run pre-commit install
 
 ## License
 
-MIT, see [LICENSE](./LICENSE).
+Code: MIT, see [LICENSE](./LICENSE). The corpus is downloaded from third parties under their own licenses, see [data/corpus/SOURCES.md](./data/corpus/SOURCES.md).

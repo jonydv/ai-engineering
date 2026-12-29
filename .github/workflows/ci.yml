@@ -38,8 +38,5 @@ jobs:
       - name: Run unit and integration tests
         run: uv run pytest
 
-      - name: Run RAG evaluation regression check
-        run: uv run python 01-enterprise-knowledge-rag/scripts/run_eval.py
-
       - name: Run prompt injection red-team suite
-        run: uv run python 04-ai-gateway-guardrails-llmops/scripts/run_redteam.py
+        run: uv run python evals/redteam/run.py

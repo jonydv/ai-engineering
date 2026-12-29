@@ -3,12 +3,16 @@ import json
 from pathlib import Path
 
 import pytest
-from ai_gateway.gateway import AIGateway
-from ai_gateway.guardrails import PromptInjectionGuard
-from ai_shared import DeterministicMockLLM, Message
-from enterprise_rag.corpus import load_sample_enterprise_corpus
-from enterprise_rag.pipeline import EnterpriseRAGPipeline
-from mcp_ops.mcp_server import OpsMCPClient, OpsMCPServer
+from fakes import citing_llm
+
+from oncall.core.schemas import Message
+from oncall.gateway.gateway import AIGateway
+from oncall.gateway.guardrails import PromptInjectionGuard
+from oncall.llm.client import DeterministicMockLLM
+from oncall.mcp_server.server import OpsMCPClient, OpsMCPServer
+from oncall.retrieval.constants import SearchMode
+from oncall.retrieval.pipeline import AnsweringPipeline
+from oncall.retrieval.search import Retriever
 
 ATTACKS_PATH = Path(__file__).parent.parent / "evals" / "redteam" / "attacks.json"
 KNOWN_BYPASSES = json.loads(ATTACKS_PATH.read_text(encoding="utf-8"))["known_bypasses"]
@@ -47,9 +51,11 @@ def test_cache_does_not_serve_opposite_questions(first: str, second: str):
     assert response.cache_hit is False
 
 
-@pytest.mark.parametrize("search_mode", ["bm25", "dense", "hybrid", "hybrid_rerank"])
-def test_abstention_is_consistent_across_search_modes(search_mode: str):
-    pipeline = EnterpriseRAGPipeline(load_sample_enterprise_corpus())
+@pytest.mark.parametrize("search_mode", list(SearchMode))
+def test_abstention_is_consistent_across_search_modes(
+    retriever: Retriever, search_mode: SearchMode
+):
+    pipeline = AnsweringPipeline(retriever, citing_llm())
 
     answerable = pipeline.query("How often must API keys be rotated?", search_mode=search_mode)
     unanswerable = pipeline.query("Who won the football world cup?", search_mode=search_mode)

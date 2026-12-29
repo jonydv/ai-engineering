@@ -1,0 +1,72 @@
+{"id": "q01", "question": "A container keeps restarting over and over after my last release, where do I start?", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubePodCrashLooping"]}
+{"id": "q02", "question": "Pods have been sitting in a not-ready state for more than fifteen minutes", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubePodNotReady"]}
+{"id": "q03", "question": "One of our worker machines stopped reporting as Ready", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeNodeNotReady"]}
+{"id": "q04", "question": "A node keeps switching between healthy and unhealthy every few minutes", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeNodeReadinessFlapping"]}
+{"id": "q05", "question": "The disk on a volume claim is about to run out of room", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubePersistentVolumeFillingUp"]}
+{"id": "q06", "question": "A host ran out of inodes on its filesystem", "expected_doc_ids": ["prometheus-runbooks/node/NodeFilesystemAlmostOutOfFiles", "prometheus-runbooks/node/NodeFilesystemFilesFillingUp"]}
+{"id": "q07", "question": "Latency spikes even though CPU usage looks low, the container seems to be throttled", "expected_doc_ids": ["prometheus-runbooks/kubernetes/CPUThrottlingHigh"]}
+{"id": "q08", "question": "The autoscaler is already at the maximum number of replicas and load is still high", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeHpaMaxedOut"]}
+{"id": "q09", "question": "A nightly batch Job ended in failure and we got paged", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeJobFailed"]}
+{"id": "q10", "question": "Our DaemonSet update is not progressing", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeDaemonSetRolloutStuck"]}
+{"id": "q11", "question": "The number of available replicas does not match what the Deployment asks for", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeDeploymentReplicasMismatch"]}
+{"id": "q12", "question": "A kubelet client certificate is going to expire soon", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeletClientCertificateExpiration"]}
+{"id": "q13", "question": "Prometheus cannot push alerts to any Alertmanager instance", "expected_doc_ids": ["prometheus-runbooks/prometheus/PrometheusErrorSendingAlertsToAnyAlertmanager", "prometheus-runbooks/prometheus/PrometheusNotConnectedToAlertmanagers"]}
+{"id": "q14", "question": "Remote write is falling further and further behind", "expected_doc_ids": ["prometheus-runbooks/prometheus/PrometheusRemoteWriteBehind"]}
+{"id": "q15", "question": "Prometheus refuses to load its new configuration file", "expected_doc_ids": ["prometheus-runbooks/prometheus/PrometheusBadConfig"]}
+{"id": "q16", "question": "TSDB block compaction keeps failing", "expected_doc_ids": ["prometheus-runbooks/prometheus/PrometheusTSDBCompactionsFailing"]}
+{"id": "q17", "question": "The etcd cluster currently has no elected leader", "expected_doc_ids": ["prometheus-runbooks/etcd/etcdNoLeader"]}
+{"id": "q18", "question": "etcd is running out of its backend storage quota", "expected_doc_ids": ["prometheus-runbooks/etcd/etcdBackendQuotaLowSpace"]}
+{"id": "q19", "question": "etcd disk sync operations are taking too long", "expected_doc_ids": ["prometheus-runbooks/etcd/etcdHighFsyncDurations"]}
+{"id": "q20", "question": "System time on a server is drifting away from the correct time", "expected_doc_ids": ["prometheus-runbooks/node/NodeClockSkewDetected", "prometheus-runbooks/node/NodeClockNotSynchronising"]}
+{"id": "q21", "question": "A disk inside a RAID array failed", "expected_doc_ids": ["prometheus-runbooks/node/NodeRAIDDegraded"]}
+{"id": "q22", "question": "The connection tracking table on a host is nearly full", "expected_doc_ids": ["prometheus-runbooks/node/NodeHighNumberConntrackEntriesUsed"]}
+{"id": "q23", "question": "What is the purpose of the Watchdog alert that is always firing?", "expected_doc_ids": ["prometheus-runbooks/general/Watchdog"]}
+{"id": "q24", "question": "A namespace has used up its resource quota", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeQuotaFullyUsed", "prometheus-runbooks/kubernetes/KubeQuotaExceeded"]}
+{"id": "q25", "question": "The API server is consuming its error budget too quickly", "expected_doc_ids": ["prometheus-runbooks/kubernetes/KubeAPIErrorBudgetBurn"]}
+{"id": "q26", "question": "A scrape target disappeared and shows as down", "expected_doc_ids": ["prometheus-runbooks/general/TargetDown"]}
+{"id": "q27", "question": "How do I take a machine out of service for maintenance without breaking workloads?", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/safely-drain-node"]}
+{"id": "q28", "question": "Name lookups for services are failing from inside pods", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/dns-debugging-resolution"]}
+{"id": "q29", "question": "My Service has no endpoints and clients cannot reach the app", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-application/debug-service"]}
+{"id": "q30", "question": "A pod is stuck in Pending and never gets scheduled", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-application/debug-pods"]}
+{"id": "q31", "question": "How can I attach a temporary debugging container to a distroless pod?", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-application/debug-running-pod", "kubernetes-docs/concepts/workloads/pods/ephemeral-containers"]}
+{"id": "q32", "question": "Where can a container write a message explaining why it terminated?", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-application/determine-reason-pod-failure"]}
+{"id": "q33", "question": "The initialization step of a pod fails before the app container starts", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-application/debug-init-containers"]}
+{"id": "q34", "question": "How do I inspect containers directly on a node when the API server is not helping?", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-cluster/crictl"]}
+{"id": "q35", "question": "kubectl cannot connect to the cluster from my laptop", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-cluster/troubleshoot-kubectl"]}
+{"id": "q36", "question": "How do I record who did what against the API server?", "expected_doc_ids": ["kubernetes-docs/tasks/debug/debug-cluster/audit"]}
+{"id": "q37", "question": "Which order should I upgrade a kubeadm cluster in?", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade"]}
+{"id": "q38", "question": "How do I renew control plane certificates created by kubeadm?", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/kubeadm/kubeadm-certs"]}
+{"id": "q39", "question": "How can Secrets be encrypted before they are stored in etcd?", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/encrypt-data"]}
+{"id": "q40", "question": "How do I back up and restore the cluster datastore?", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/configure-upgrade-etcd"]}
+{"id": "q41", "question": "Which pods get killed first when a node runs low on memory?", "expected_doc_ids": ["kubernetes-docs/concepts/scheduling-eviction/node-pressure-eviction", "kubernetes-docs/concepts/workloads/pods/pod-qos"]}
+{"id": "q42", "question": "How do I keep certain workloads off dedicated nodes unless they explicitly opt in?", "expected_doc_ids": ["kubernetes-docs/concepts/scheduling-eviction/taint-and-toleration"]}
+{"id": "q43", "question": "How can I spread replicas evenly across availability zones?", "expected_doc_ids": ["kubernetes-docs/concepts/scheduling-eviction/topology-spread-constraints"]}
+{"id": "q44", "question": "Make sure a minimum number of replicas survives voluntary disruptions", "expected_doc_ids": ["kubernetes-docs/concepts/workloads/pods/disruptions"]}
+{"id": "q45", "question": "Difference between the health checks that restart a container and the ones that remove it from load balancing", "expected_doc_ids": ["kubernetes-docs/concepts/workloads/pods/probes"]}
+{"id": "q46", "question": "How do I roll back a release to the previous revision?", "expected_doc_ids": ["kubernetes-docs/concepts/workloads/controllers/deployment"]}
+{"id": "q47", "question": "What happens between the termination signal and the forced kill of a pod?", "expected_doc_ids": ["kubernetes-docs/concepts/workloads/pods/pod-termination"]}
+{"id": "q48", "question": "Restrict which pods are allowed to talk to each other", "expected_doc_ids": ["kubernetes-docs/concepts/services-networking/network-policies"]}
+{"id": "q49", "question": "Grant a team read only permissions following least privilege", "expected_doc_ids": ["kubernetes-docs/concepts/security/rbac-good-practices"]}
+{"id": "q50", "question": "What are the privileged, baseline and restricted levels?", "expected_doc_ids": ["kubernetes-docs/concepts/security/pod-security-standards"]}
+{"id": "q51", "question": "Run a helper process next to the main container for its whole lifetime", "expected_doc_ids": ["kubernetes-docs/concepts/workloads/pods/sidecar-containers"]}
+{"id": "q52", "question": "An object stays in Terminating and never gets deleted", "expected_doc_ids": ["kubernetes-docs/concepts/overview/working-with-objects/finalizers"]}
+{"id": "q53", "question": "How are application logs collected and rotated on a node?", "expected_doc_ids": ["kubernetes-docs/concepts/cluster-administration/logging"]}
+{"id": "q54", "question": "Protect the API server from being overwhelmed by one noisy client", "expected_doc_ids": ["kubernetes-docs/concepts/cluster-administration/flow-control"]}
+{"id": "q55", "question": "Set the CPU and memory a container is guaranteed and the most it may use", "expected_doc_ids": ["kubernetes-docs/concepts/configuration/manage-resources-containers"]}
+{"id": "q56", "question": "Run a task on a schedule every night", "expected_doc_ids": ["kubernetes-docs/concepts/workloads/controllers/cron-jobs"]}
+{"id": "q57", "question": "Keep what a database wrote when its pod is rescheduled elsewhere", "expected_doc_ids": ["kubernetes-docs/concepts/storage/persistent-volumes", "kubernetes-docs/concepts/workloads/controllers/statefulset"]}
+{"id": "q58", "question": "Keep a copy of a volume at a point in time", "expected_doc_ids": ["kubernetes-docs/concepts/storage/volume-snapshots"]}
+{"id": "q59", "question": "Apply a default memory limit to every container in a namespace", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/manage-resources/memory-default-namespace", "kubernetes-docs/concepts/policy/limit-range"]}
+{"id": "q60", "question": "Reserve capacity on each node for the operating system daemons", "expected_doc_ids": ["kubernetes-docs/tasks/administer-cluster/reserve-compute-resources"]}
+{"id": "n01", "question": "What is our company's vacation policy?", "expected_doc_ids": []}
+{"id": "n02", "question": "How do I rotate the tires on my car?", "expected_doc_ids": []}
+{"id": "n03", "question": "Who won the football world cup?", "expected_doc_ids": []}
+{"id": "n04", "question": "What is the refund window for annual subscriptions?", "expected_doc_ids": []}
+{"id": "n05", "question": "How do I configure a Salesforce lead scoring rule?", "expected_doc_ids": []}
+{"id": "n06", "question": "What is a good recipe for sourdough bread?", "expected_doc_ids": []}
+{"id": "n07", "question": "How do I tune the JVM garbage collector pause target?", "expected_doc_ids": []}
+{"id": "n08", "question": "How do I fix replication lag on a MySQL primary?", "expected_doc_ids": []}
+{"id": "n09", "question": "What is the on-call compensation for weekends?", "expected_doc_ids": []}
+{"id": "n10", "question": "How do I resize an AWS RDS instance?", "expected_doc_ids": []}
+{"id": "n11", "question": "Why is my iOS app crashing on launch?", "expected_doc_ids": []}
+{"id": "n12", "question": "How do I set up a BGP peering session on a Cisco router?", "expected_doc_ids": []}

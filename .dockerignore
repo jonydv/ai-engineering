@@ -14,3 +14,5 @@ traces/*.jsonl
 docs
 tests
 */tests
+data/corpus/raw/
+.cache

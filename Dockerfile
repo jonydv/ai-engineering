@@ -4,8 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
-    PYTHONPATH="/app/packages/shared/src:/app/01-enterprise-knowledge-rag/src:/app/03-mcp-multiagent-ops/src:/app/04-ai-gateway-guardrails-llmops/src" \
-    APP_MODULE="ai_gateway.api:app" \
+    APP_MODULE="oncall.api.gateway:app" \
     PORT="8000"
 
 WORKDIR /app
@@ -15,13 +14,12 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY packages/ ./packages/
-COPY 01-enterprise-knowledge-rag/src/ ./01-enterprise-knowledge-rag/src/
-COPY 01-enterprise-knowledge-rag/data/ ./01-enterprise-knowledge-rag/data/
-COPY 03-mcp-multiagent-ops/src/ ./03-mcp-multiagent-ops/src/
-COPY 04-ai-gateway-guardrails-llmops/src/ ./04-ai-gateway-guardrails-llmops/src/
+COPY src/ ./src/
+COPY labs/llm-internals/src/ ./labs/llm-internals/src/
+COPY scripts/ ./scripts/
+RUN uv sync --frozen --no-dev
 
-RUN useradd --create-home --shell /bin/sh appuser && chown -R appuser:appuser /app
+RUN useradd --create-home --shell /bin/sh appuser && mkdir -p /app/.cache && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000

@@ -10,11 +10,13 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",
+    "fastembed>=0.10.0",
     "httpx>=0.27.0",
     "numpy>=1.26.0",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.3.11",
     "pydantic>=2.7.0",
     "pydantic-settings>=2.3.0",
-    "rank-bm25>=0.2.2",
     "uvicorn>=0.30.0",
 ]
 
@@ -24,41 +26,23 @@ dev = [
     "pre-commit>=3.8.0",
     "pytest>=8.2.0",
     "ruff>=0.6.0",
+    "testcontainers[postgres]>=4.16.0",
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = [
-    "packages/shared/src/ai_shared",
-    "01-enterprise-knowledge-rag/src/enterprise_rag",
-    "labs/llm-internals/src/llm_lab",
-    "03-mcp-multiagent-ops/src/mcp_ops",
-    "04-ai-gateway-guardrails-llmops/src/ai_gateway",
-]
+packages = ["src/oncall", "labs/llm-internals/src/llm_lab"]
 
 [tool.pytest.ini_options]
-testpaths = [
-    "tests",
-    "01-enterprise-knowledge-rag/tests",
-    "labs/llm-internals/tests",
-    "03-mcp-multiagent-ops/tests",
-    "04-ai-gateway-guardrails-llmops/tests",
-]
+testpaths = ["tests", "labs/llm-internals/tests"]
 addopts = "-v --tb=short"
 
 [tool.mypy]
 strict = true
 plugins = ["pydantic.mypy"]
-files = [
-    "packages/shared/src",
-    "01-enterprise-knowledge-rag/src",
-    "labs/llm-internals/src",
-    "03-mcp-multiagent-ops/src",
-    "04-ai-gateway-guardrails-llmops/src",
-    "scripts",
-]
+files = ["src", "labs/llm-internals/src", "scripts"]
 
 [[tool.mypy.overrides]]
-module = ["rank_bm25"]
+module = ["pgvector.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
@@ -76,5 +60,5 @@ max-args = 8
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["PLR2004"]
 "tests/**" = ["PLR2004"]
-"03-mcp-multiagent-ops/src/mcp_ops/mcp_server.py" = ["PLR2004"]
-"03-mcp-multiagent-ops/src/mcp_ops/multi_agent.py" = ["PLR2004"]
+"src/oncall/mcp_server/server.py" = ["PLR2004"]
+"src/oncall/agent/multi_agent.py" = ["PLR2004"]

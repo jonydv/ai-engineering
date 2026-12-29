@@ -1,7 +1,0 @@
-{"id": "q1", "question": "How do I revert the payments service on ERR_PAY_502 spike?", "expected_doc_ids": ["runbook-payments-rollback"], "expected_keywords": ["rollback", "kubectl"]}
-{"id": "q2", "question": "What PostgreSQL connection pooling limit applies per pod?", "expected_doc_ids": ["rfc-014-pg-pool"], "expected_keywords": ["pgbouncer", "8"]}
-{"id": "q3", "question": "How often must production API keys and credentials be rotated?", "expected_doc_ids": ["sec-secret-rotation"], "expected_keywords": ["90 days", "rotate"]}
-{"id": "q4", "question": "How should we mitigate a Redis cache stampede and low hit rate?", "expected_doc_ids": ["runbook-redis-cache"], "expected_keywords": ["jitter", "coalescing"]}
-{"id": "q5", "question": "What caused the 2026-08 auth JWT outage?", "expected_doc_ids": ["postmortem-2026-08"], "expected_keywords": ["jwks", "ttl"]}
-{"id": "q6", "question": "What are the RPO and RTO disaster recovery targets for Tier-1 databases?", "expected_doc_ids": ["policy-dr-backups"], "expected_keywords": ["5 minutes", "30 minutes"]}
-{"id": "q7", "question": "What is the cafeteria lunch menu for next Thursday?", "expected_doc_ids": [], "should_abstain": true}

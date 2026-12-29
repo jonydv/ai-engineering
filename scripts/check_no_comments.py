@@ -6,7 +6,7 @@ import tokenize
 from collections.abc import Iterator
 from pathlib import Path
 
-from ai_shared.constants import ENCODING
+from oncall.core.constants import ENCODING
 
 PYTHON_SUFFIX = ".py"
 HASH_COMMENT_SUFFIXES = frozenset({".yml", ".yaml", ".toml"})
