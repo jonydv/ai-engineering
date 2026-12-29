@@ -12,6 +12,7 @@ from oncall.llm.client import get_live_llm
 from oncall.retrieval.constants import DEFAULT_TOP_K, SearchMode
 from oncall.retrieval.factory import build_retriever
 from oncall.retrieval.pipeline import AnsweringPipeline, RAGResponse
+from oncall.retrieval.store import PgVectorStore
 
 MAX_TOP_K = 20
 
@@ -28,6 +29,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm = get_live_llm(settings)
     retriever = build_retriever(settings)
     app.state.pipeline = AnsweringPipeline(retriever, llm)
+    app.state.store = retriever.store
     app.state.tracer = TraceRecorder()
     yield
     retriever.store.close()
@@ -38,8 +40,8 @@ app = FastAPI(title="On-call Knowledge API", version="0.1.0", lifespan=lifespan)
 
 @app.get("/health")
 def health(request: Request) -> dict[str, str]:
-    pipeline: AnsweringPipeline = request.app.state.pipeline
-    return {"status": "ok", "chunks_indexed": str(pipeline.retriever.store.chunk_count())}
+    store: PgVectorStore = request.app.state.store
+    return {"status": "ok", "chunks_indexed": str(store.chunk_count())}
 
 
 @app.post("/query", response_model=RAGResponse)

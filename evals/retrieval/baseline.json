@@ -1,0 +1,22 @@
+{
+  "lexical": {
+    "recall": 0.665,
+    "mrr": 0.552,
+    "ndcg": 0.589
+  },
+  "dense": {
+    "recall": 0.825,
+    "mrr": 0.696,
+    "ndcg": 0.728
+  },
+  "hybrid": {
+    "recall": 0.781,
+    "mrr": 0.71,
+    "ndcg": 0.724
+  },
+  "hybrid_rerank": {
+    "recall": 0.794,
+    "mrr": 0.703,
+    "ndcg": 0.718
+  }
+}

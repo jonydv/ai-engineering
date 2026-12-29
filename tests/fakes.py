@@ -39,6 +39,11 @@ class FakeReranker:
         return [float(4 * len(terms & set(_words(text))) - 6) for text in texts]
 
 
+def scripted_llm(*replies: str) -> DeterministicMockLLM:
+    pending = list(replies)
+    return DeterministicMockLLM(handler=lambda request: pending.pop(0))
+
+
 def citing_llm() -> DeterministicMockLLM:
     def answer(request: LLMRequest) -> str:
         found = re.search(r"\[[^\[\]\s]+#c\d+\]", request.messages[-1].content)

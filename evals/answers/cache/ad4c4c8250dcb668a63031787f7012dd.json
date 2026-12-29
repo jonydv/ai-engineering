@@ -1,0 +1,11 @@
+{
+  "content": "Based on the context, there are several common reasons why pods get stuck in `Pending` state:\n\n1. **Insufficient resources**: The cluster may have exhausted CPU or Memory supply. You need to delete Pods, adjust resource requests, or add new nodes. [kubernetes-docs/tasks/debug/debug-application/debug-pods#c1]\n\n2. **Using `hostPort`**: When binding a Pod to a `hostPort`, there are limited scheduling places. In most cases, a Service object should be used instead. [kubernetes-docs/tasks/debug/debug-application/debug-pods#c1]\n\n3. **Memory limits**: If pending with a message like `(PodExceedsFreeMemory)`, you should add more nodes, terminate unneeded Pods, check that the Pod isn't larger than all nodes, or check for node taints. [kubernetes-docs/concepts/configuration/manage-resources-containers#c37]\n\n4. **Node taints and affinity**: If most nodes are tainted and the new Pod doesn't tolerate that taint, the scheduler only considers remaining nodes. The recommended solution is to create inter-Pod affinity only towards equal or higher priority Pods. [kubernetes-docs/concepts/scheduling-eviction/pod-priority-preemption#c15]\n\nTo diagnose the specific issue, run `kubectl describe ...` on the pods to see scheduler messages about why scheduling fails. [kubernetes-docs/tasks/debug/debug-application/debug-pods#c1]\n\nYou can also check node capacities and allocations with `kubectl describe nodes`. [kubernetes-docs/concepts/configuration/manage-resources-containers#c37]\n\nI don't have enough information to determine the exact cause for your specific situation.",
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "prompt_tokens": 667,
+  "completion_tokens": 373,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 4429.333,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}

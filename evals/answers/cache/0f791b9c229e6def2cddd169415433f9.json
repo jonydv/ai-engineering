@@ -1,0 +1,11 @@
+{
+  "content": "Based on the context, the Pod keeps restarting because the `watcher-sidecar` exits with code 88, which matches a rule that triggers the `RestartAllContainers` action. Since the Pod's overall `restartPolicy` is `Never`, the entire Pod (including init containers and the main application container) is restarted in-place, preserving its UID, sandbox, IP, and volumes. This behavior is enabled when the feature gate `RestartAllContainersOnContainerExits` is active.\n\n[kubernetes-docs/concepts/workloads/pods/pod-lifecycle#c30]",
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "prompt_tokens": 928,
+  "completion_tokens": 128,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 1923.486,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}

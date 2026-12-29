@@ -2,20 +2,26 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from oncall.core.constants import Role, SpanKind
+from oncall.core.constants import ModelAlias, Role, SpanKind
 from oncall.core.schemas import Citation, Message, ScoredChunk
 from oncall.core.telemetry import TraceContext
 from oncall.core.tokens import ContextBudget, ContextBudgetManager, TokenCounter
 from oncall.llm.client import LLMProvider, LLMRequest, LLMResponse
 from oncall.retrieval.constants import DEFAULT_TOP_K, MIN_RELEVANCE_SCORE, SearchMode
 from oncall.retrieval.prompts import ABSTENTION_ANSWER, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
-from oncall.retrieval.search import Retriever
 
 CITATION_QUOTE_CHARS = 160
 _CITATION_RE = re.compile(r"\[([^\[\]\s]+#c\d+)\]")
+
+
+class SearchBackend(Protocol):
+    def search(self, query: str, *, top_k: int, mode: str) -> list[ScoredChunk]: ...
+
+    def confidence(self, query: str, hits: Sequence[ScoredChunk]) -> float: ...
 
 
 class RAGResponse(BaseModel):
@@ -30,6 +36,8 @@ class RAGResponse(BaseModel):
     completion_tokens: int = 0
     cost_usd: float = 0.0
     dropped_docs: int = 0
+    model: str = ""
+    latency_ms: float = 0.0
 
 
 def verify_citations(answer: str, hits: Sequence[ScoredChunk]) -> tuple[list[Citation], list[str]]:
@@ -51,7 +59,7 @@ def verify_citations(answer: str, hits: Sequence[ScoredChunk]) -> tuple[list[Cit
 class AnsweringPipeline:
     def __init__(
         self,
-        retriever: Retriever,
+        retriever: SearchBackend,
         llm: LLMProvider,
         *,
         context_budget: ContextBudget | None = None,
@@ -89,6 +97,7 @@ class AnsweringPipeline:
         top_k: int = DEFAULT_TOP_K,
         search_mode: str = SearchMode.HYBRID,
         history: Sequence[Message] = (),
+        model: str = ModelAlias.SMALL,
         trace: TraceContext | None = None,
     ) -> RAGResponse:
         hits = self._retrieve(question, top_k, search_mode, trace)
@@ -107,11 +116,12 @@ class AnsweringPipeline:
             context="\n".join(packing.kept_docs), question=question
         )
         request = LLMRequest(
+            model=model,
             messages=[
                 Message(role=Role.SYSTEM, content=SYSTEM_PROMPT),
                 *packing.kept_history,
                 Message(role=Role.USER, content=user_prompt),
-            ]
+            ],
         )
         response = self._generate(request, trace)
         used_hits = hits[: len(packing.kept_docs)]
@@ -127,4 +137,6 @@ class AnsweringPipeline:
             completion_tokens=response.completion_tokens,
             cost_usd=response.cost_usd,
             dropped_docs=packing.dropped_doc_count,
+            model=response.model,
+            latency_ms=response.latency_ms,
         )

@@ -1,0 +1,11 @@
+{
+  "content": "# KubeletClientCertificateExpiration\n\n## Meaning\nClient certificate for Kubelet on node expires soon or already expired.\n\n## Impact\nNode will not be able to be used within the cluster.\n\n## Diagnosis\nCheck when certificate was issued and when it expires.\n\n## Mitigation\nUpdate certificates in the cluster control nodes and the worker nodes.\nRefer to the documentation of the tool used to create cluster.\n\nAnother option is to delete node if it affects only one,\n\nIn extreme situations recreate cluster.",
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "prompt_tokens": 812,
+  "completion_tokens": 101,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 3407.426,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}

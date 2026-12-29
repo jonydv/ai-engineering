@@ -1,0 +1,11 @@
+{
+  "content": "Based on the context, a host ran out of inodes on its filesystem. The alert `NodeFilesystemFilesFillingUp` fires at a `critical` level when the filesystem is predicted to run out of available inodes within four hours. The impact includes performance degradation or full inoperability of applications scheduled on that node, which could pose a critical threat to cluster stability. The diagnosis notes that running out of inodes is often caused by many small files being created by an application, and the host may still have available storage. Mitigation steps include increasing the storage volume size or adjusting the application's configuration. [prometheus-runbooks/node/NodeFilesystemFilesFillingUp#c2], [prometheus-runbooks/node/NodeFilesystemFilesFillingUp#c0], [prometheus-runbooks/node/NodeFilesystemFilesFillingUp#c1], [prometheus-runbooks/node/NodeFilesystemAlmostOutOfFiles#c0]",
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "prompt_tokens": 811,
+  "completion_tokens": 197,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 1981.829,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}

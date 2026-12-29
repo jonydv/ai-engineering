@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
-from http import HTTPStatus
-from typing import Any, Protocol
+from collections.abc import Callable, Iterator
+from typing import Any, Protocol, TypeVar, cast
 
-import httpx
-from pydantic import BaseModel, Field
+import httpx2
+from openai import OpenAI, RateLimitError
+from openai.types.chat import ChatCompletion, ChatCompletionMessageFunctionToolCall
+from pydantic import BaseModel, Field, ValidationError
 
 from oncall.core.constants import (
-    CHAT_COMPLETIONS_PATH,
     OPENROUTER_FREE_MODEL,
     OPENROUTER_HOST,
     OPENROUTER_TITLE,
@@ -22,12 +22,24 @@ from oncall.core.settings import Settings
 from oncall.core.tokens import TokenCounter
 from oncall.llm.pricing import estimate_cost_usd
 
-DEFAULT_MAX_TOKENS = 512
+DEFAULT_MAX_TOKENS = 4096
 DEFAULT_FINISH_REASON = "stop"
+DEFAULT_MAX_RETRIES = 2
+STRUCTURED_ATTEMPTS = 2
 MOCK_ECHO_CHARS = 160
+TITLE_HEADER = "X-Title"
+JSON_SCHEMA_FORMAT = "json_schema"
 MISSING_API_KEY_MESSAGE = (
     "LLM_API_KEY is not set. Copy .env.example to .env and configure your provider key."
 )
+SCHEMA_INSTRUCTION = "Reply with a single JSON object that matches this JSON schema:\n{schema}"
+REPAIR_INSTRUCTION = "That reply was not valid: {error}\nReply again with only the JSON object."
+
+SchemaT = TypeVar("SchemaT", bound=BaseModel)
+
+
+class StructuredOutputError(RuntimeError):
+    pass
 
 
 class ToolDefinition(BaseModel):
@@ -49,6 +61,7 @@ class LLMRequest(BaseModel):
     top_p: float = 1.0
     max_tokens: int = DEFAULT_MAX_TOKENS
     tools: list[ToolDefinition] = Field(default_factory=list)
+    response_schema: dict[str, Any] | None = None
 
 
 class LLMResponse(BaseModel):
@@ -69,6 +82,35 @@ class LLMProvider(Protocol):
 
 def _elapsed_ms(started_at: float) -> float:
     return round((time.perf_counter() - started_at) * 1000, 3)
+
+
+def _extract_json(text: str) -> str:
+    start, end = text.find("{"), text.rfind("}")
+    return text[start : end + 1] if 0 <= start < end else text
+
+
+def generate_structured(
+    llm: LLMProvider, request: LLMRequest, schema: type[SchemaT]
+) -> tuple[SchemaT, LLMResponse]:
+    json_schema = schema.model_json_schema()
+    instruction = SCHEMA_INSTRUCTION.format(schema=json.dumps(json_schema))
+    *history, last = request.messages
+    messages = [*history, Message(role=last.role, content=f"{last.content}\n\n{instruction}")]
+    error = ""
+    for _ in range(STRUCTURED_ATTEMPTS):
+        response = llm.generate(
+            request.model_copy(update={"messages": messages, "response_schema": json_schema})
+        )
+        try:
+            return schema.model_validate_json(_extract_json(response.content)), response
+        except ValidationError as failure:
+            error = str(failure)
+            messages = [
+                *messages,
+                Message(role=Role.ASSISTANT, content=response.content),
+                Message(role=Role.USER, content=REPAIR_INSTRUCTION.format(error=error)),
+            ]
+    raise StructuredOutputError(error)
 
 
 class DeterministicMockLLM:
@@ -107,68 +149,42 @@ class DeterministicMockLLM:
         )
 
 
-def _parse_tool_call(raw: dict[str, Any]) -> ToolCallRequest:
-    function = raw["function"]
-    arguments = function.get("arguments") or {}
-    if isinstance(arguments, str):
-        arguments = json.loads(arguments)
-    return ToolCallRequest(id=raw["id"], name=function["name"], arguments=arguments)
-
-
 class OpenAICompatibleLLM:
     def __init__(
         self,
-        base_url: str | None = None,
-        api_key: str | None = None,
-        timeout_s: float | None = None,
         settings: Settings | None = None,
+        *,
+        allow_fallback: bool = True,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        http_client: httpx2.Client | None = None,
     ) -> None:
         self.settings = settings or Settings()
-        self.base_url = (base_url or self.settings.llm_base_url).rstrip("/")
-        self.api_key = api_key or self.settings.llm_api_key.get_secret_value()
-        self.timeout_s = timeout_s or self.settings.llm_timeout_s
+        uses_openrouter = OPENROUTER_HOST in self.settings.llm_base_url
+        self._fallback_model = OPENROUTER_FREE_MODEL if uses_openrouter and allow_fallback else None
+        self._extra_body = (
+            {"reasoning": {"enabled": False}}
+            if uses_openrouter and not self.settings.llm_reasoning
+            else None
+        )
+        self._client = OpenAI(
+            base_url=self.settings.llm_base_url,
+            api_key=self.settings.llm_api_key.get_secret_value(),
+            timeout=self.settings.llm_timeout_s,
+            max_retries=max_retries,
+            default_headers={TITLE_HEADER: OPENROUTER_TITLE} if uses_openrouter else None,
+            http_client=http_client,
+        )
 
-    @property
-    def _uses_openrouter(self) -> bool:
-        return OPENROUTER_HOST in self.base_url
-
-    def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        if self._uses_openrouter:
-            headers["X-Title"] = OPENROUTER_TITLE
-        return headers
-
-    def _resolve_model(self, model: str) -> str:
+    def resolve_model(self, model: str) -> str:
         if model == ModelAlias.SMALL:
             return self.settings.llm_small_model
         if model == ModelAlias.LARGE:
             return self.settings.llm_large_model or self.settings.llm_small_model
         return model
 
-    def _candidate_models(self, model: str) -> list[str]:
-        if self._uses_openrouter and model != OPENROUTER_FREE_MODEL:
-            return [model, OPENROUTER_FREE_MODEL]
-        return [model]
-
-    def _post(self, payload: dict[str, Any], model: str) -> dict[str, Any]:
-        url = f"{self.base_url}{CHAT_COMPLETIONS_PATH}"
-        *preferred, last = self._candidate_models(model)
-        with httpx.Client(timeout=self.timeout_s, headers=self._headers()) as client:
-            for candidate in preferred:
-                response = client.post(url, json={**payload, "model": candidate})
-                if response.status_code != HTTPStatus.TOO_MANY_REQUESTS:
-                    break
-            else:
-                response = client.post(url, json={**payload, "model": last})
-            response.raise_for_status()
-            data: dict[str, Any] = response.json()
-            return data
-
-    def generate(self, request: LLMRequest) -> LLMResponse:
-        model = self._resolve_model(request.model)
+    def _payload(self, request: LLMRequest) -> dict[str, Any]:
         payload: dict[str, Any] = {
+            "extra_body": self._extra_body,
             "messages": [m.model_dump(exclude_none=True) for m in request.messages],
             "temperature": request.temperature,
             "top_p": request.top_p,
@@ -178,32 +194,68 @@ class OpenAICompatibleLLM:
             payload["tools"] = [
                 {"type": "function", "function": tool.model_dump()} for tool in request.tools
             ]
+        if request.response_schema is not None:
+            payload["response_format"] = {
+                "type": JSON_SCHEMA_FORMAT,
+                JSON_SCHEMA_FORMAT: {"name": "response", "schema": request.response_schema},
+            }
+        return payload
+
+    def _complete(self, model: str, payload: dict[str, Any]) -> ChatCompletion:
+        create = cast(Callable[..., ChatCompletion], self._client.chat.completions.create)
+        try:
+            return create(model=model, **payload)
+        except RateLimitError:
+            if self._fallback_model is None or model == self._fallback_model:
+                raise
+            return create(model=self._fallback_model, **payload)
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        model = self.resolve_model(request.model)
         started_at = time.perf_counter()
-        data = self._post(payload, model)
-        choice = data["choices"][0]
-        message = choice["message"]
-        usage = data.get("usage") or {}
-        prompt_tokens = int(usage.get("prompt_tokens", 0))
-        completion_tokens = int(usage.get("completion_tokens", 0))
-        details = usage.get("prompt_tokens_details") or {}
-        cached_tokens = int(details.get("cached_tokens") or 0)
+        completion = self._complete(model, self._payload(request))
+        latency_ms = _elapsed_ms(started_at)
+        choice = completion.choices[0]
+        usage = completion.usage
+        prompt_tokens = usage.prompt_tokens if usage else 0
+        completion_tokens = usage.completion_tokens if usage else 0
+        details = usage.prompt_tokens_details if usage else None
+        cached_tokens = (details.cached_tokens or 0) if details else 0
+        billed = (usage.model_extra or {}).get("cost") if usage else None
         return LLMResponse(
-            content=message.get("content") or "",
-            model=data.get("model", model),
+            content=choice.message.content or "",
+            model=completion.model or model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_tokens,
-            latency_ms=_elapsed_ms(started_at),
-            cost_usd=estimate_cost_usd(
-                request.model, prompt_tokens, completion_tokens, cached_tokens
-            ),
-            tool_calls=[_parse_tool_call(raw) for raw in message.get("tool_calls") or []],
-            finish_reason=choice.get("finish_reason") or DEFAULT_FINISH_REASON,
+            latency_ms=latency_ms,
+            cost_usd=float(billed)
+            if billed is not None
+            else estimate_cost_usd(request.model, prompt_tokens, completion_tokens, cached_tokens),
+            tool_calls=[
+                ToolCallRequest(
+                    id=call.id,
+                    name=call.function.name,
+                    arguments=json.loads(call.function.arguments or "{}"),
+                )
+                for call in choice.message.tool_calls or []
+                if isinstance(call, ChatCompletionMessageFunctionToolCall)
+            ],
+            finish_reason=choice.finish_reason or DEFAULT_FINISH_REASON,
         )
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        create = cast(Callable[..., Any], self._client.chat.completions.create)
+        chunks = create(
+            model=self.resolve_model(request.model), stream=True, **self._payload(request)
+        )
+        for chunk in chunks:
+            if chunk.choices and chunk.choices[0].delta.content:
+                yield chunk.choices[0].delta.content
 
 
 def get_live_llm(settings: Settings | None = None) -> OpenAICompatibleLLM:
     resolved = settings or Settings()
     if not resolved.llm_api_key.get_secret_value().strip():
         raise RuntimeError(MISSING_API_KEY_MESSAGE)
-    return OpenAICompatibleLLM(settings=resolved)
+    return OpenAICompatibleLLM(resolved)

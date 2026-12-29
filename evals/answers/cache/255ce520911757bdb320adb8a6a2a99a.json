@@ -1,0 +1,11 @@
+{
+  "content": "If an object stays in the `Terminating` state and never gets deleted, it typically means the object has a finalizer and the control plane cannot remove it. This often occurs when an admission webhook targets `UPDATE` operations for `pods` resources and prevents the control plane from removing the finalizer. To diagnose, check if your cluster has any `ValidatingWebhookConfiguration` or `MutatingWebhookConfiguration` that target `UPDATE` operations for `pods` resources. If the webhook is provided by a third-party, ensure you are using the latest version, disable the webhook for `UPDATE` operations, or report an issue with the corresponding provider. [kubernetes-docs/tasks/debug/debug-application/debug-pods#c3], [kubernetes-docs/concepts/overview/working-with-objects/finalizers#c2]",
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "prompt_tokens": 912,
+  "completion_tokens": 181,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 1868.041,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}

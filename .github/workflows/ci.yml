@@ -40,3 +40,44 @@ jobs:
 
       - name: Run prompt injection red-team suite
         run: uv run python evals/redteam/run.py
+
+  retrieval-eval:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: dev
+          POSTGRES_DB: oncall
+        ports:
+          - "5433:5432"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oncall"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "latest"
+
+      - name: Set up Python 3.11
+        run: uv python install 3.11
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: models-${{ hashFiles('src/oncall/core/settings.py') }}
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Download the corpus
+        run: uv run python scripts/fetch_corpus.py
+
+      - name: Check retrieval quality against the baseline
+        run: uv run python evals/retrieval/run.py --check

@@ -1,0 +1,11 @@
+{
+  "content": "Logs are collected on a node using a node-level logging agent, which is a dedicated container that has access to a directory with log files from all application containers on that node. [kubernetes-docs/concepts/cluster-administration/logging#c12]",
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "prompt_tokens": 680,
+  "completion_tokens": 54,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 1851.987,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}

@@ -13,7 +13,8 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     llm_small_model: str = DEFAULT_LLM_MODEL
     llm_large_model: str | None = None
-    llm_timeout_s: float = 30.0
+    llm_timeout_s: float = 90.0
+    llm_reasoning: bool = False
 
     database_url: str = "postgresql://postgres:dev@localhost:5433/oncall"
     embedding_model: str = "BAAI/bge-small-en-v1.5"

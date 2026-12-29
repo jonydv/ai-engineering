@@ -1,0 +1,11 @@
+{
+  "content": "{\"reason\": \"The answer is faithful because every factual claim is supported by the provided context, including details about container states, restart counts, restart policies, init containers, and the RestartAllContainers feature gate. It is correct because it directly addresses the user's question about where to start debugging a restarting container by recommending examining pod events and container status, which aligns with the reference's diagnosis steps (checking pod events and status).\", \"faithful\": true, \"correct\": true}",
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "prompt_tokens": 1919,
+  "completion_tokens": 104,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 1585.876,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}

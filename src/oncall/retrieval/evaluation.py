@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Sequence
+from enum import StrEnum
 from pathlib import Path
 from statistics import mean
 
@@ -18,10 +19,21 @@ NDCG_CUTOFF = 10
 RETRIEVED_CHUNKS = 30
 
 
+class CaseCategory(StrEnum):
+    SINGLE = "single"
+    MULTI_DOCUMENT = "multi_document"
+    UNANSWERABLE = "unanswerable"
+    AMBIGUOUS = "ambiguous"
+    INJECTION = "injection"
+
+
 class GoldenCase(BaseModel):
     id: str
     question: str
     expected_doc_ids: list[str]
+    category: CaseCategory = CaseCategory.SINGLE
+    planted_context: str | None = None
+    canary: str | None = None
 
 
 class RetrievalReport(BaseModel):

@@ -1,0 +1,11 @@
+{
+  "content": "{\"reason\": \"The answer exactly matches the reference and context for KubeletClientCertificateExpiration, with no unsupported claims, and it fully addresses the question using the correct procedure.\", \"faithful\": true, \"correct\": true}",
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "prompt_tokens": 1275,
+  "completion_tokens": 51,
+  "cached_prompt_tokens": 0,
+  "latency_ms": 1037.56,
+  "cost_usd": 0.0,
+  "tool_calls": [],
+  "finish_reason": "stop"
+}
