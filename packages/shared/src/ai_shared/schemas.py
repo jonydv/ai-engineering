@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ai_shared.constants import Role
+
 
 class Document(BaseModel):
-    """Canonical enterprise knowledge document."""
-
     id: str
     title: str
     content: str
@@ -16,8 +16,6 @@ class Document(BaseModel):
 
 
 class Chunk(BaseModel):
-    """Searchable passage produced by a chunking strategy."""
-
     id: str
     doc_id: str
     text: str
@@ -27,16 +25,12 @@ class Chunk(BaseModel):
 
 
 class ScoredChunk(BaseModel):
-    """Chunk paired with a retrieval/reranking score and origin."""
-
     chunk: Chunk
     score: float
     retriever: str = "hybrid"
 
 
 class Citation(BaseModel):
-    """Verifiable citation pointing back to a retrieved chunk."""
-
     doc_id: str
     chunk_id: str
     quote: str
@@ -44,9 +38,7 @@ class Citation(BaseModel):
 
 
 class Message(BaseModel):
-    """Chat message passed to an LLM provider."""
-
-    role: Literal["system", "user", "assistant", "tool"]
+    role: Role
     content: str
     name: str | None = None
     tool_call_id: str | None = None

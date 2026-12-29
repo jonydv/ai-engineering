@@ -14,7 +14,6 @@ class QuantizationReport(BaseModel):
 
 
 def quantize_symmetric(weights: np.ndarray, bits: int) -> tuple[np.ndarray, float]:
-    """Symmetric linear quantization to signed integer range for `bits` in {4, 8}."""
     qmax = (1 << (bits - 1)) - 1
     max_abs = float(np.max(np.abs(weights)))
     scale = max(max_abs / qmax, 1e-12)
@@ -27,7 +26,6 @@ def dequantize_symmetric(q: np.ndarray, scale: float) -> np.ndarray:
 
 
 def benchmark_quantization(num_weights: int = 200_000, seed: int = 42) -> list[QuantizationReport]:
-    """Measure memory footprint and reconstruction fidelity for FP32, FP16, INT8, and INT4."""
     rng = np.random.default_rng(seed)
     w_fp32 = rng.normal(0, 0.02, size=num_weights).astype(np.float32)
     w_norm = float(np.linalg.norm(w_fp32))

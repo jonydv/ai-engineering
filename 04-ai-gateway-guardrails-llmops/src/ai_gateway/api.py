@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from ai_shared import Message, get_live_llm
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from ai_shared import Message, Span, get_live_llm
+from fastapi import FastAPI, Request
 from pydantic import BaseModel
 
-from ai_gateway.gateway import AIGateway, GatewayResponse
-
-app = FastAPI(title="AI Gateway & Guardrails Service", version="0.1.0")
-_gateway = AIGateway(llm=get_live_llm())
+from ai_gateway.gateway import AIGateway, GatewayMetrics, GatewayResponse
 
 
 class ChatRequest(BaseModel):
@@ -18,9 +18,18 @@ class ChatRequest(BaseModel):
     use_trimming: bool = True
 
 
-class BatchEnqueueRequest(BaseModel):
-    job_id: str
-    query: str
+class TraceResponse(BaseModel):
+    trace_id: str
+    spans: list[Span]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.gateway = AIGateway(llm=get_live_llm())
+    yield
+
+
+app = FastAPI(title="AI Gateway & Guardrails Service", version="0.1.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -29,28 +38,24 @@ def health() -> dict[str, str]:
 
 
 @app.post("/v1/chat", response_model=GatewayResponse)
-def chat(req: ChatRequest) -> GatewayResponse:
-    return _gateway.handle(
-        req.messages,
-        untrusted_context=req.untrusted_context,
-        use_cache=req.use_cache,
-        use_routing=req.use_routing,
-        use_trimming=req.use_trimming,
+def chat(body: ChatRequest, request: Request) -> GatewayResponse:
+    gateway: AIGateway = request.app.state.gateway
+    return gateway.handle(
+        body.messages,
+        untrusted_context=body.untrusted_context,
+        use_cache=body.use_cache,
+        use_routing=body.use_routing,
+        use_trimming=body.use_trimming,
     )
 
 
-@app.post("/v1/batch")
-def enqueue_batch(req: BatchEnqueueRequest) -> dict[str, int | str]:
-    depth = _gateway.batch_queue.enqueue(req.job_id, req.query)
-    return {"status": "queued", "queue_depth": depth}
+@app.get("/v1/metrics", response_model=GatewayMetrics)
+def metrics(request: Request) -> GatewayMetrics:
+    gateway: AIGateway = request.app.state.gateway
+    return gateway.metrics()
 
 
-@app.get("/v1/metrics")
-def metrics() -> dict:
-    return _gateway.metrics()
-
-
-@app.get("/v1/traces/{trace_id}")
-def get_trace(trace_id: str) -> dict:
-    spans = _gateway.tracer.by_trace(trace_id)
-    return {"trace_id": trace_id, "spans": [s.model_dump() for s in spans]}
+@app.get("/v1/traces/{trace_id}", response_model=TraceResponse)
+def get_trace(trace_id: str, request: Request) -> TraceResponse:
+    gateway: AIGateway = request.app.state.gateway
+    return TraceResponse(trace_id=trace_id, spans=gateway.tracer.by_trace(trace_id))

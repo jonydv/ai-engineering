@@ -53,13 +53,14 @@ def test_mock_llm_and_trace_waterfall():
     recorder = TraceRecorder()
     trace = recorder.new_trace()
     llm = DeterministicMockLLM()
-    with trace.span("request"):
-        with trace.span("llm_call", kind="llm") as sp:
-            resp = llm.generate(LLMRequest(messages=[Message(role="user", content="Hello")]))
-            sp.prompt_tokens = resp.prompt_tokens
-            sp.completion_tokens = resp.completion_tokens
-            sp.cost_usd = resp.cost_usd
-    assert resp.cost_usd == estimate_cost_usd(resp.model, resp.prompt_tokens, resp.completion_tokens)
+    with trace.span("request"), trace.span("llm_call", kind="llm") as sp:
+        resp = llm.generate(LLMRequest(messages=[Message(role="user", content="Hello")]))
+        sp.prompt_tokens = resp.prompt_tokens
+        sp.completion_tokens = resp.completion_tokens
+        sp.cost_usd = resp.cost_usd
+    assert resp.cost_usd == estimate_cost_usd(
+        resp.model, resp.prompt_tokens, resp.completion_tokens
+    )
     summary = trace.summary()
     assert summary["span_count"] == 2
     assert "llm_call" in trace.format_waterfall()

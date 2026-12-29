@@ -1,4 +1,3 @@
-# Never copy secrets or local virtual environments into container images
 .env
 .env.*
 !.env.example

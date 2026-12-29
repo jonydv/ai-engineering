@@ -32,12 +32,11 @@ def _parse_agent_json(text: str) -> dict[str, Any]:
         raw = raw.strip("`")
         if raw.startswith("json"):
             raw = raw[4:].strip()
-    return json.loads(raw)
+    parsed: dict[str, Any] = json.loads(raw)
+    return parsed
 
 
 class ReActAgent:
-    """Explicit Reason -> Act -> Observe -> Finish loop with max_steps and loop detection."""
-
     def __init__(
         self,
         llm: LLMProvider,
@@ -108,7 +107,15 @@ class ReActAgent:
 
             call_sig = f"{action}:{json.dumps(action_input, sort_keys=True)}"
             if call_sig in seen_calls:
-                steps.append(ReActStep(step=idx, thought=thought, action=action, action_input=action_input, observation="Duplicate call blocked."))
+                steps.append(
+                    ReActStep(
+                        step=idx,
+                        thought=thought,
+                        action=action,
+                        action_input=action_input,
+                        observation="Duplicate call blocked.",
+                    )
+                )
                 return ReActResult(
                     goal=goal,
                     final_answer="Stopped early to prevent a repeated tool-calling loop.",

@@ -20,12 +20,11 @@ def _normalize_rows(x: np.ndarray) -> np.ndarray:
     x32 = np.asarray(x, dtype=np.float32)
     if x32.ndim == 1:
         x32 = x32[None, :]
-    return x32 / np.maximum(np.linalg.norm(x32, axis=1, keepdims=True), 1e-12)
+    result: np.ndarray = x32 / np.maximum(np.linalg.norm(x32, axis=1, keepdims=True), 1e-12)
+    return result
 
 
 class FlatIndex:
-    """Exact brute-force cosine similarity search (100% recall, O(N*d) scan)."""
-
     name = "Flat"
 
     def __init__(self) -> None:
@@ -47,7 +46,9 @@ class FlatIndex:
         return int(self._vectors.nbytes)
 
 
-def _kmeans(data: np.ndarray, k: int, iters: int = 8, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
+def _kmeans(
+    data: np.ndarray, k: int, iters: int = 8, seed: int = 42
+) -> tuple[np.ndarray, np.ndarray]:
     rng = np.random.default_rng(seed)
     n = data.shape[0]
     k_eff = max(1, min(k, n))
@@ -65,8 +66,6 @@ def _kmeans(data: np.ndarray, k: int, iters: int = 8, seed: int = 42) -> tuple[n
 
 
 class IVFIndex:
-    """Inverted File Index: partitions vectors into k-means clusters and probes top `nprobe` cells."""
-
     name = "IVF"
 
     def __init__(self, nlist: int = 16, nprobe: int = 4, seed: int = 42) -> None:
@@ -106,8 +105,6 @@ class IVFIndex:
 
 
 class PQIndex:
-    """Product Quantization: compresses each vector into `m` 1-byte subspace codes."""
-
     name = "PQ"
 
     def __init__(self, m: int = 8, nsub: int = 16, seed: int = 42) -> None:
@@ -135,7 +132,6 @@ class PQIndex:
     def search(self, query: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
         q = _normalize_rows(query)[0]
         n = self._codes.shape[0]
-        # Asymmetric distance / inner product lookup table across subspaces.
         approx_scores = np.zeros(n, dtype=np.float32)
         for s in range(self.m):
             q_sub = q[s * self._sub_dim : (s + 1) * self._sub_dim]
@@ -153,12 +149,6 @@ class PQIndex:
 
 
 class HNSWIndex:
-    """Compact pure-NumPy Navigable Small-World graph (greedy beam search on proximity graph).
-
-    Demonstrates the speed/recall/memory trade-off of graph-based ANN indexes. For multi-million
-    vector workloads, swap in `faiss.IndexHNSWFlat` or Qdrant (`--extra rag`).
-    """
-
     name = "HNSW"
 
     def __init__(self, max_neighbors: int = 12, ef_search: int = 32, seed: int = 42) -> None:
@@ -178,7 +168,6 @@ class HNSWIndex:
             return
         self._entry_point = 0
         for i in range(1, n):
-            # Sample candidate pool to keep build fast while forming short + long-range edges.
             pool_size = min(i, max(self.max_neighbors * 3, 40))
             candidates = (
                 np.arange(i) if i <= pool_size else rng.choice(i, size=pool_size, replace=False)
@@ -230,7 +219,6 @@ class HNSWIndex:
         return idx, scores
 
     def memory_bytes(self) -> int:
-        # Graph adjacency list overhead (8 bytes/edge approx in Python list of ints).
         edge_bytes = sum(len(adj) for adj in self._graph) * 8
         return int(self._vectors.nbytes + edge_bytes)
 
@@ -249,7 +237,6 @@ def benchmark_vector_indexes(
     queries: np.ndarray,
     k: int = 10,
 ) -> list[IndexBenchmarkResult]:
-    """Compare Flat, HNSW, IVF, and PQ on Recall@k, latency, build time, and RAM."""
     flat = FlatIndex()
     t0 = time.perf_counter()
     flat.build(vectors)

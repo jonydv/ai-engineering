@@ -1,26 +1,20 @@
-# 01 — Enterprise Knowledge RAG
+# Knowledge RAG
 
-Internal engineering knowledge assistant indexing RFCs, SRE runbooks, security policies, and postmortems with strict inline citations and automatic abstention when evidence is missing.
+Question answering over a small sample of runbooks, RFCs, security policies and postmortems, with inline citations and abstention when no retrieved passage matches the question.
 
-## Concepts Covered
+| Module | Content |
+| --- | --- |
+| `chunking.py` | Fixed, recursive Markdown and embedding-similarity chunkers |
+| `embeddings.py` | Offline hashing embedder, a stand-in for a real model |
+| `vector_indexes.py` | Educational Flat, IVF, PQ and single-layer graph indexes |
+| `retrieval.py` | BM25, dense search, reciprocal rank fusion, lexical reranker |
+| `pipeline.py` | Retrieve, pack the context budget, generate, cite |
+| `evaluation.py` | Recall, MRR and lexical overlap scores |
 
-- **Tokens & Context Windows** (`ai_shared.tokens.ContextBudgetManager`)
-- **Embeddings** (`src/enterprise_rag/embeddings.py`)
-- **Chunking Strategies** — Fixed, Recursive Markdown, Semantic (`src/enterprise_rag/chunking.py`)
-- **Vector Indexes** — Flat, HNSW, IVF, PQ (`src/enterprise_rag/vector_indexes.py`)
-- **Hybrid Search & Reranking** — BM25 + Dense + RRF + Cross-Encoder Rerank (`src/enterprise_rag/retrieval.py`)
-- **RAG Pipeline** — Grounded generation, `[doc#chunk]` citations, abstention (`src/enterprise_rag/pipeline.py`)
-- **RAG Evaluation** — RAG Triad + Recall@k/MRR CI gate (`src/enterprise_rag/evaluation.py`)
-
-## Run Locally
+The sample corpus has 6 documents and 7 questions, so the scores only work as a regression check.
 
 ```bash
-# Compare Flat, HNSW, IVF, and PQ
-uv run python 01-enterprise-knowledge-rag/scripts/benchmark_indexes.py
-
-# Compare BM25 vs Dense vs Hybrid vs Hybrid+Rerank on golden QA dataset
 uv run python 01-enterprise-knowledge-rag/scripts/run_eval.py
-
-# Start FastAPI server
-uv run uvicorn enterprise_rag.api:app --app-dir 01-enterprise-knowledge-rag/src --reload
+uv run python 01-enterprise-knowledge-rag/scripts/benchmark_indexes.py
+uv run uvicorn enterprise_rag.api:app
 ```

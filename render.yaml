@@ -1,5 +1,3 @@
-# Render Blueprint for one-click cloud deployment of both FastAPI services.
-# Set LLM_API_KEY manually in the Render dashboard (never commit secrets).
 services:
   - type: web
     name: ai-portfolio-rag-api

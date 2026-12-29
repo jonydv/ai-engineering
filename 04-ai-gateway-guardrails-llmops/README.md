@@ -1,22 +1,17 @@
-# 04 — AI Gateway, Guardrails & LLMOps
+# AI Gateway
 
-Production FastAPI gateway sitting in front of the RAG and Multi-Agent apps to enforce security, structured tracing, and cost/latency controls.
+A FastAPI service that applies checks and cost controls around an LLM call.
 
-## Concepts Covered
+| Module | Content |
+| --- | --- |
+| `guardrails.py` | Regex injection detection, untrusted-data wrapping, secret redaction |
+| `optimizer.py` | Exact-match response cache, keyword router, history trimmer |
+| `gateway.py` | Request flow with one trace span per stage |
 
-- **Prompt Injection Defense** — Direct & indirect injection detection, `<untrusted_data>` delimiters, least-privilege tool allow-lists, and output secret redaction (`src/ai_gateway/guardrails.py`)
-- **LLM Tracing** — Hierarchical spans with latency, token usage, cost, and waterfall formatter (`ai_shared.telemetry`)
-- **Cost & Latency Optimization (C-R-T-B)** — Semantic **C**ache, Complexity **R**outer, Context **T**rimmer, Async **B**atch Queue (`src/ai_gateway/optimizer.py`)
-
-## Run Locally
+The regex guardrail is a baseline, not a defense: paraphrases get through. The cost benchmark uses illustrative prices and a mock model.
 
 ```bash
-# Run prompt injection red-team suite
 uv run python 04-ai-gateway-guardrails-llmops/scripts/run_redteam.py
-
-# Run C-R-T-B optimization benchmark
 uv run python 04-ai-gateway-guardrails-llmops/scripts/benchmark_optimizations.py
-
-# Start FastAPI Gateway
-uv run uvicorn ai_gateway.api:app --app-dir 04-ai-gateway-guardrails-llmops/src --reload
+uv run uvicorn ai_gateway.api:app
 ```

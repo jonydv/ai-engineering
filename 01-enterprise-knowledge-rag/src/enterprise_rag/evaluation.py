@@ -10,9 +10,43 @@ from enterprise_rag.pipeline import EnterpriseRAGPipeline
 
 _WORD_RE = re.compile(r"[a-z0-9_]+")
 _STOPWORDS = {
-    "the", "a", "an", "is", "are", "was", "were", "in", "on", "to", "of", "for", "and", "or",
-    "what", "how", "when", "where", "which", "who", "why", "do", "does", "should", "can", "i",
-    "we", "it", "this", "that", "with", "from", "by", "as", "at", "be", "if",
+    "the",
+    "a",
+    "an",
+    "is",
+    "are",
+    "was",
+    "were",
+    "in",
+    "on",
+    "to",
+    "of",
+    "for",
+    "and",
+    "or",
+    "what",
+    "how",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "do",
+    "does",
+    "should",
+    "can",
+    "i",
+    "we",
+    "it",
+    "this",
+    "that",
+    "with",
+    "from",
+    "by",
+    "as",
+    "at",
+    "be",
+    "if",
 }
 
 
@@ -53,21 +87,14 @@ class EvalReport(BaseModel):
 def load_golden_cases(path: str | Path) -> list[EvalCase]:
     cases: list[EvalCase] = []
     with Path(path).open(encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
+        for raw_line in fh:
+            line = raw_line.strip()
             if line:
                 cases.append(EvalCase.model_validate(json.loads(line)))
     return cases
 
 
 def score_rag_triad(question: str, context: str, answer: str) -> tuple[float, float, float]:
-    """Deterministic lexical RAG Triad scorer (fast CI gate without judge API cost).
-
-    Measures:
-    - Context relevance: fraction of query concepts present in retrieved context.
-    - Groundedness (faithfulness): fraction of answer concepts supported by context.
-    - Answer relevance: fraction of query concepts addressed in the answer.
-    """
     q_tok = _content_tokens(question)
     c_tok = _content_tokens(context)
     a_tok = _content_tokens(answer)

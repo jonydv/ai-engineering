@@ -1,20 +1,33 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import Any, Protocol
 
 import httpx
-from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
+from ai_shared.constants import (
+    CHAT_COMPLETIONS_PATH,
+    OPENROUTER_FREE_MODEL,
+    OPENROUTER_HOST,
+    OPENROUTER_TITLE,
+    ModelAlias,
+    Role,
+)
 from ai_shared.pricing import estimate_cost_usd
 from ai_shared.schemas import Message
+from ai_shared.settings import Settings
 from ai_shared.tokens import TokenCounter
 
-load_dotenv()
+DEFAULT_MAX_TOKENS = 512
+DEFAULT_FINISH_REASON = "stop"
+MOCK_ECHO_CHARS = 160
+MISSING_API_KEY_MESSAGE = (
+    "LLM_API_KEY is not set. Copy .env.example to .env and configure your provider key."
+)
 
 
 class ToolDefinition(BaseModel):
@@ -31,10 +44,10 @@ class ToolCallRequest(BaseModel):
 
 class LLMRequest(BaseModel):
     messages: list[Message]
-    model: str = "small-fast"
+    model: str = ModelAlias.SMALL
     temperature: float = 0.0
     top_p: float = 1.0
-    max_tokens: int = 512
+    max_tokens: int = DEFAULT_MAX_TOKENS
     tools: list[ToolDefinition] = Field(default_factory=list)
 
 
@@ -47,78 +60,115 @@ class LLMResponse(BaseModel):
     latency_ms: float = 0.0
     cost_usd: float = 0.0
     tool_calls: list[ToolCallRequest] = Field(default_factory=list)
-    finish_reason: str = "stop"
+    finish_reason: str = DEFAULT_FINISH_REASON
 
 
 class LLMProvider(Protocol):
     def generate(self, request: LLMRequest) -> LLMResponse: ...
 
 
-class DeterministicMockLLM:
-    """Zero-cost deterministic provider for CI, offline demos, and reproducible evals."""
+def _elapsed_ms(started_at: float) -> float:
+    return round((time.perf_counter() - started_at) * 1000, 3)
 
+
+class DeterministicMockLLM:
     def __init__(
         self,
         handler: Callable[[LLMRequest], str] | None = None,
         counter: TokenCounter | None = None,
         simulated_latency_ms: float = 0.0,
     ) -> None:
-        self._handler = handler
+        self._handler = handler or self._echo
         self._counter = counter or TokenCounter()
         self._simulated_latency_ms = simulated_latency_ms
 
+    @staticmethod
+    def _echo(request: LLMRequest) -> str:
+        last_user = next(
+            (m.content for m in reversed(request.messages) if m.role == Role.USER),
+            "",
+        )
+        return f"[mock:{request.model}] Response grounded in input: {last_user[:MOCK_ECHO_CHARS]}"
+
     def generate(self, request: LLMRequest) -> LLMResponse:
-        t0 = time.perf_counter()
+        started_at = time.perf_counter()
         if self._simulated_latency_ms > 0:
             time.sleep(self._simulated_latency_ms / 1000.0)
         prompt_tokens = self._counter.count_messages(request.messages)
-        if self._handler is not None:
-            content = self._handler(request)
-        else:
-            last_user = next(
-                (m.content for m in reversed(request.messages) if m.role == "user"),
-                "",
-            )
-            content = f"[mock:{request.model}] Response grounded in input: {last_user[:160]}"
+        content = self._handler(request)
         completion_tokens = self._counter.count_text(content)
-        latency_ms = round((time.perf_counter() - t0) * 1000, 3)
         return LLMResponse(
             content=content,
             model=request.model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            latency_ms=latency_ms,
+            latency_ms=_elapsed_ms(started_at),
             cost_usd=estimate_cost_usd(request.model, prompt_tokens, completion_tokens),
         )
 
 
-class OpenAICompatibleLLM:
-    """Minimal provider-agnostic client compatible with OpenAI, Ollama, vLLM, and LiteLLM."""
+def _parse_tool_call(raw: dict[str, Any]) -> ToolCallRequest:
+    function = raw["function"]
+    arguments = function.get("arguments") or {}
+    if isinstance(arguments, str):
+        arguments = json.loads(arguments)
+    return ToolCallRequest(id=raw["id"], name=function["name"], arguments=arguments)
 
+
+class OpenAICompatibleLLM:
     def __init__(
         self,
         base_url: str | None = None,
         api_key: str | None = None,
-        timeout_s: float = 30.0,
+        timeout_s: float | None = None,
+        settings: Settings | None = None,
     ) -> None:
-        self.base_url = (base_url or os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
-        self.api_key = api_key or os.getenv("LLM_API_KEY", "")
-        self.timeout_s = timeout_s
+        self.settings = settings or Settings()
+        self.base_url = (base_url or self.settings.llm_base_url).rstrip("/")
+        self.api_key = api_key or self.settings.llm_api_key.get_secret_value()
+        self.timeout_s = timeout_s or self.settings.llm_timeout_s
 
-    def generate(self, request: LLMRequest) -> LLMResponse:
+    @property
+    def _uses_openrouter(self) -> bool:
+        return OPENROUTER_HOST in self.base_url
+
+    def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        if "openrouter.ai" in self.base_url:
-            headers["HTTP-Referer"] = "https://github.com/ai-engineering-enterprise-portfolio"
-            headers["X-Title"] = "AI Engineering Enterprise Portfolio"
-        model_name = request.model
-        if model_name == "small-fast":
-            model_name = os.getenv("LLM_SMALL_MODEL", "openrouter/auto")
-        elif model_name == "frontier-reasoning":
-            model_name = os.getenv("LLM_LARGE_MODEL", os.getenv("LLM_SMALL_MODEL", "openrouter/auto"))
+        if self._uses_openrouter:
+            headers["X-Title"] = OPENROUTER_TITLE
+        return headers
+
+    def _resolve_model(self, model: str) -> str:
+        if model == ModelAlias.SMALL:
+            return self.settings.llm_small_model
+        if model == ModelAlias.LARGE:
+            return self.settings.llm_large_model or self.settings.llm_small_model
+        return model
+
+    def _candidate_models(self, model: str) -> list[str]:
+        if self._uses_openrouter and model != OPENROUTER_FREE_MODEL:
+            return [model, OPENROUTER_FREE_MODEL]
+        return [model]
+
+    def _post(self, payload: dict[str, Any], model: str) -> dict[str, Any]:
+        url = f"{self.base_url}{CHAT_COMPLETIONS_PATH}"
+        *preferred, last = self._candidate_models(model)
+        with httpx.Client(timeout=self.timeout_s, headers=self._headers()) as client:
+            for candidate in preferred:
+                response = client.post(url, json={**payload, "model": candidate})
+                if response.status_code != HTTPStatus.TOO_MANY_REQUESTS:
+                    break
+            else:
+                response = client.post(url, json={**payload, "model": last})
+            response.raise_for_status()
+            data: dict[str, Any] = response.json()
+            return data
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        model = self._resolve_model(request.model)
         payload: dict[str, Any] = {
-            "model": model_name,
             "messages": [m.model_dump(exclude_none=True) for m in request.messages],
             "temperature": request.temperature,
             "top_p": request.top_p,
@@ -126,80 +176,34 @@ class OpenAICompatibleLLM:
         }
         if request.tools:
             payload["tools"] = [
-                {
-                    "type": "function",
-                    "function": t.model_dump(),
-                }
-                for t in request.tools
+                {"type": "function", "function": tool.model_dump()} for tool in request.tools
             ]
-        t0 = time.perf_counter()
-        models_to_try = [model_name]
-        if "openrouter.ai" in self.base_url and model_name != "openrouter/free":
-            models_to_try.append("openrouter/free")
-
-        data: dict[str, Any] | None = None
-        last_exc: Exception | None = None
-        with httpx.Client(timeout=self.timeout_s) as client:
-            for candidate_model in models_to_try:
-                payload["model"] = candidate_model
-                try:
-                    resp = client.post(
-                        f"{self.base_url}/chat/completions", headers=headers, json=payload
-                    )
-                    if resp.status_code == 429 and candidate_model != models_to_try[-1]:
-                        last_exc = httpx.HTTPStatusError(
-                            f"429 rate-limited on {candidate_model}",
-                            request=resp.request,
-                            response=resp,
-                        )
-                        continue
-                    resp.raise_for_status()
-                    data = resp.json()
-                    break
-                except httpx.HTTPStatusError as exc:
-                    last_exc = exc
-                    if candidate_model == models_to_try[-1]:
-                        raise
-        if data is None:
-            raise last_exc or RuntimeError("LLM request failed with no response payload.")
-        latency_ms = round((time.perf_counter() - t0) * 1000, 3)
+        started_at = time.perf_counter()
+        data = self._post(payload, model)
         choice = data["choices"][0]
         message = choice["message"]
-        usage = data.get("usage", {})
+        usage = data.get("usage") or {}
         prompt_tokens = int(usage.get("prompt_tokens", 0))
         completion_tokens = int(usage.get("completion_tokens", 0))
-        cached_tokens = int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0))
-        tool_calls = [
-            ToolCallRequest(
-                id=tc["id"],
-                name=tc["function"]["name"],
-                arguments=tc["function"].get("arguments", {})
-                if isinstance(tc["function"].get("arguments"), dict)
-                else json.loads(tc["function"].get("arguments") or "{}"),
-            )
-            for tc in message.get("tool_calls", [])
-        ]
+        details = usage.get("prompt_tokens_details") or {}
+        cached_tokens = int(details.get("cached_tokens") or 0)
         return LLMResponse(
             content=message.get("content") or "",
-            model=data.get("model", payload["model"]),
+            model=data.get("model", model),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_tokens,
-            latency_ms=latency_ms,
-            cost_usd=estimate_cost_usd(request.model, prompt_tokens, completion_tokens, cached_tokens),
-            tool_calls=tool_calls,
-            finish_reason=choice.get("finish_reason", "stop"),
+            latency_ms=_elapsed_ms(started_at),
+            cost_usd=estimate_cost_usd(
+                request.model, prompt_tokens, completion_tokens, cached_tokens
+            ),
+            tool_calls=[_parse_tool_call(raw) for raw in message.get("tool_calls") or []],
+            finish_reason=choice.get("finish_reason") or DEFAULT_FINISH_REASON,
         )
 
 
-def get_live_llm() -> OpenAICompatibleLLM:
-    """Return a real OpenAI-compatible LLM client configured from `.env`."""
-    api_key = os.getenv("LLM_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError(
-            "LLM_API_KEY is not set. Copy .env.example to .env and configure your OpenRouter/Groq/Gemini key."
-        )
-    return OpenAICompatibleLLM(
-        base_url=os.getenv("LLM_BASE_URL"),
-        api_key=api_key,
-    )
+def get_live_llm(settings: Settings | None = None) -> OpenAICompatibleLLM:
+    resolved = settings or Settings()
+    if not resolved.llm_api_key.get_secret_value().strip():
+        raise RuntimeError(MISSING_API_KEY_MESSAGE)
+    return OpenAICompatibleLLM(settings=resolved)

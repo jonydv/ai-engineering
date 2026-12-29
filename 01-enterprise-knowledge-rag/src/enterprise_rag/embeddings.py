@@ -8,8 +8,6 @@ import numpy as np
 
 _WORD_RE = re.compile(r"[a-z0-9_]+")
 
-# Lightweight domain synonym groups so the offline embedder demonstrates genuine semantic similarity
-# (e.g. "rollback" near "revert", "latency" near "slow", "secret" near "credential").
 _SEMANTIC_GROUPS: tuple[tuple[str, ...], ...] = (
     ("rollback", "revert", "downgrade", "restore", "undo"),
     ("latency", "slow", "timeout", "p95", "p99", "delay"),
@@ -31,6 +29,9 @@ for _gid, _words in enumerate(_SEMANTIC_GROUPS):
         _TOKEN_TO_GROUP[_w] = _gid
 
 
+MIN_TRIGRAM_TOKEN_CHARS = 4
+
+
 class EmbeddingProvider(Protocol):
     dimension: int
 
@@ -38,19 +39,13 @@ class EmbeddingProvider(Protocol):
 
 
 def cosine_similarity_matrix(queries: np.ndarray, docs: np.ndarray) -> np.ndarray:
-    """Compute cosine similarity between L2-normalized or raw vectors."""
     q = queries / np.maximum(np.linalg.norm(queries, axis=1, keepdims=True), 1e-12)
     d = docs / np.maximum(np.linalg.norm(docs, axis=1, keepdims=True), 1e-12)
-    return q @ d.T
+    similarities: np.ndarray = q @ d.T
+    return similarities
 
 
 class LocalHashEmbeddingProvider:
-    """Deterministic, zero-API dense embedder using signed feature hashing + semantic concepts.
-
-    Designed for fast, reproducible CI tests and offline portfolio demos. For production workloads,
-    swap with `SentenceTransformerEmbeddingProvider` (or an API embedding provider).
-    """
-
     def __init__(self, dimension: int = 128) -> None:
         self.dimension = dimension
 
@@ -70,29 +65,15 @@ class LocalHashEmbeddingProvider:
             for tok in tokens:
                 slot, sign = self._hash_slot(tok, "tok")
                 vecs[i, slot] += sign * 1.0
-                # Character trigram signal handles morphological variants (e.g., "caching" ~ "cache").
-                if len(tok) >= 4:
+                if len(tok) >= MIN_TRIGRAM_TOKEN_CHARS:
                     for k in range(len(tok) - 2):
                         g_slot, g_sign = self._hash_slot(tok[k : k + 3], "tri")
                         vecs[i, g_slot] += g_sign * 0.25
-                # Concept cluster projection boosts semantic equivalence across synonyms.
                 gid = _TOKEN_TO_GROUP.get(tok)
                 if gid is not None:
                     c_slot, c_sign = self._hash_slot(f"concept_{gid}", "sem")
                     vecs[i, c_slot] += c_sign * 2.2
         norms = np.linalg.norm(vecs, axis=1, keepdims=True)
         vecs = vecs / np.maximum(norms, 1e-12)
-        return vecs
-
-
-class SentenceTransformerEmbeddingProvider:
-    """Optional production adapter backed by `sentence-transformers` (install `--extra rag`)."""
-
-    def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5") -> None:
-        from sentence_transformers import SentenceTransformer  # type: ignore[import-not-found]
-
-        self._model = SentenceTransformer(model_name)
-        self.dimension = int(self._model.get_sentence_embedding_dimension())
-
-    def embed(self, texts: list[str]) -> np.ndarray:
-        return np.asarray(self._model.encode(texts, normalize_embeddings=True), dtype=np.float32)
+        result: np.ndarray = vecs
+        return result

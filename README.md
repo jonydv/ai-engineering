@@ -1,87 +1,77 @@
-# AI Engineering Enterprise Portfolio
+# AI Engineering Portfolio
 
-A production-oriented monorepo demonstrating **20 core AI Engineering concepts** across **4 cohesive, medium-sized enterprise projects**. Instead of isolated toy notebooks, every concept is implemented inside realistic system components with automated tests, benchmarks, observability, and interview-ready architecture notes answering:
+Building blocks for an incident copilot: retrieval over runbooks, tool-using agents and an LLM gateway.
 
-1. **How does it work?**
-2. **Why is it needed?**
-3. **When should you use it?**
-4. **What are its limitations and trade-offs?**
+## Status
 
-## System Architecture
+This is work in progress. The structure, interfaces and tests are real, but several AI components are still simulated so that everything runs offline and without API keys.
 
-```mermaid
-flowchart LR
-    User["User / Engineer"] --> GW["04: AI Gateway\n(Guardrails, Cache, Router, Tracing)"]
-    GW --> RAG["01: Enterprise Knowledge RAG\n(Chunking, Vector Indexes, Hybrid+Rerank, Eval)"]
-    GW --> OPS["03: MCP Multi-Agent Ops\n(ReAct, Tool Calling, MCP Server, Orchestrator)"]
-    OPS --> RAG
-    OPS --> MCP["MCP Server\n(Files / SQLite / API)"]
-    LAB["02: LLM Core & Inference Lab\n(Attention, Sampling, LoRA/QLoRA, KV Cache, Quantization)"] -.->|"Model & Serving Decisions"| GW
-```
-
-## Projects Overview
-
-| Project | Enterprise Use Case | Primary Concepts |
+| Area | Today | Planned |
 | --- | --- | --- |
-| [`01-enterprise-knowledge-rag`](./01-enterprise-knowledge-rag) | Internal RFC, runbook & security policy assistant with citations and abstention | Tokens & Context, Embeddings, Chunking, Vector Indexes, Hybrid Search & Reranking, RAG, RAG Evaluation |
-| [`02-llm-core-and-inference-lab`](./02-llm-core-and-inference-lab) | Support ticket triage model lab (architecture, adaptation & serving trade-offs) | Self-Attention, Temperature & Top-p, Prompt vs RAG vs Fine-Tune, LoRA & QLoRA, KV Cache, Quantization |
-| [`03-mcp-multiagent-ops`](./03-mcp-multiagent-ops) | Incident investigation & SRE copilot connected to sandboxed tools | ReAct Agent Loop, Tool Calling, Model Context Protocol (MCP), Multi-Agent Systems |
-| [`04-ai-gateway-guardrails-llmops`](./04-ai-gateway-guardrails-llmops) | Production FastAPI gateway protecting and optimizing projects 01 & 03 | Prompt Injection, LLM Tracing, Cost & Latency Optimization |
+| LLM | Deterministic mock in tests and scripts; OpenAI-compatible client in the two APIs | Real model evaluations |
+| Embeddings | Feature hashing with a hand-written synonym list | Embedding model |
+| Reranker | Lexical overlap heuristic | Cross-encoder |
+| Vector index | In-memory NumPy implementations | PostgreSQL with pgvector |
+| RAG metrics | Lexical overlap scores | LLM judge validated against human labels |
+| Agents | Scripted responses | Native tool calling |
+| MCP | In-process JSON-RPC imitation, not the protocol | Official MCP SDK |
+| Guardrails | Regex baseline, easy to bypass | Layered permissions, approval and a classifier |
+| Costs | Illustrative prices | Provider usage data |
 
-## 20 / 20 Concept Traceability Matrix
+## Layout
 
-| # | Pillar | Concept | Project | Interview Guide |
-| --- | --- | --- | --- | --- |
-| 1 | LLM Fundamentals | Tokens & Context Windows | `01-enterprise-knowledge-rag` + `shared` | [Guide](./docs/concepts/01-tokens-and-context.md) |
-| 2 | LLM Fundamentals | Embeddings | `01-enterprise-knowledge-rag` | [Guide](./docs/concepts/02-embeddings.md) |
-| 3 | LLM Fundamentals | Self-Attention | `02-llm-core-and-inference-lab` | [Guide](./docs/concepts/03-self-attention.md) |
-| 4 | LLM Fundamentals | Temperature & Top-p | `02-llm-core-and-inference-lab` | [Guide](./docs/concepts/04-temperature-and-top-p.md) |
-| 5 | Retrieval & Knowledge | RAG | `01-enterprise-knowledge-rag` | [Guide](./docs/concepts/05-rag.md) |
-| 6 | Retrieval & Knowledge | Chunking Strategies | `01-enterprise-knowledge-rag` | [Guide](./docs/concepts/06-chunking-strategies.md) |
-| 7 | Retrieval & Knowledge | Vector Indexes | `01-enterprise-knowledge-rag` | [Guide](./docs/concepts/07-vector-indexes.md) |
-| 8 | Retrieval & Knowledge | Hybrid Search & Reranking | `01-enterprise-knowledge-rag` | [Guide](./docs/concepts/08-hybrid-search-and-reranking.md) |
-| 9 | Tuning & Inference | Prompting vs. RAG vs. Fine-tuning | `02-llm-core-and-inference-lab` | [Guide](./docs/concepts/09-prompt-rag-finetune.md) |
-| 10 | Tuning & Inference | LoRA & QLoRA | `02-llm-core-and-inference-lab` | [Guide](./docs/concepts/10-lora-and-qlora.md) |
-| 11 | Tuning & Inference | KV Cache | `02-llm-core-and-inference-lab` | [Guide](./docs/concepts/11-kv-cache.md) |
-| 12 | Tuning & Inference | Quantization | `02-llm-core-and-inference-lab` | [Guide](./docs/concepts/12-quantization.md) |
-| 13 | Agents & Tools | ReAct Agent Loop | `03-mcp-multiagent-ops` | [Guide](./docs/concepts/13-react-agent-loop.md) |
-| 14 | Agents & Tools | Tool Calling | `03-mcp-multiagent-ops` | [Guide](./docs/concepts/14-tool-calling.md) |
-| 15 | Agents & Tools | Model Context Protocol (MCP) | `03-mcp-multiagent-ops` | [Guide](./docs/concepts/15-mcp.md) |
-| 16 | Agents & Tools | Multi-Agent Systems | `03-mcp-multiagent-ops` | [Guide](./docs/concepts/16-multi-agent-systems.md) |
-| 17 | Eval, Safety & Ops | RAG Evaluation | `01-enterprise-knowledge-rag` | [Guide](./docs/concepts/17-rag-evaluation.md) |
-| 18 | Eval, Safety & Ops | Prompt Injection | `04-ai-gateway-guardrails-llmops` | [Guide](./docs/concepts/18-prompt-injection.md) |
-| 19 | Eval, Safety & Ops | LLM Tracing | `04-ai-gateway-guardrails-llmops` | [Guide](./docs/concepts/19-llm-tracing.md) |
-| 20 | Eval, Safety & Ops | Cost & Latency Optimization | `04-ai-gateway-guardrails-llmops` | [Guide](./docs/concepts/20-cost-latency-optimization.md) |
+| Path | Content |
+| --- | --- |
+| [`01-enterprise-knowledge-rag`](./01-enterprise-knowledge-rag) | Chunking, hybrid search, reranking, citations, abstention |
+| [`03-mcp-multiagent-ops`](./03-mcp-multiagent-ops) | Tools and agent loop for incident investigation |
+| [`04-ai-gateway-guardrails-llmops`](./04-ai-gateway-guardrails-llmops) | Gateway with guardrails, response cache, routing and traces |
+| [`labs/llm-internals`](./labs/llm-internals) | Attention, sampling, KV cache and quantization in NumPy |
+| `packages/shared` | LLM client, settings, token budgeting, traces |
+| `evals/` | Red-team data |
 
-## Quickstart (Zero API Keys Required)
+The gateway does not yet sit in front of the retrieval and agent services.
 
-Every project includes deterministic local/mock providers so anyone can run tests and benchmarks immediately:
+## Quickstart
+
+No API key is needed for tests and scripts.
 
 ```bash
-# Install dependencies (with uv)
 uv sync --extra dev
-
-# Run the entire test suite across all 4 projects
 uv run pytest
-
-# Lint
-uv run ruff check .
-
-# Run key benchmarks
 uv run python 01-enterprise-knowledge-rag/scripts/run_eval.py
-uv run python 01-enterprise-knowledge-rag/scripts/benchmark_indexes.py
-uv run python 02-llm-core-and-inference-lab/scripts/run_benchmarks.py
+uv run python 03-mcp-multiagent-ops/scripts/run_incident_demo.py
 uv run python 04-ai-gateway-guardrails-llmops/scripts/run_redteam.py
-uv run python 04-ai-gateway-guardrails-llmops/scripts/benchmark_optimizations.py
 ```
 
-## Optional Production Extras
+## Running the APIs
 
-Install optional extras when scaling beyond local CPU demos:
+The APIs call a real model. Copy `.env.example` to `.env`, choose one provider block and set its key.
+
+| Provider | Where to get a key |
+| --- | --- |
+| Groq | https://console.groq.com/keys |
+| Google AI Studio | https://aistudio.google.com/apikey |
+| OpenRouter | https://openrouter.ai/keys |
 
 ```bash
-uv sync --extra rag    # faiss-cpu, tiktoken, sentence-transformers, qdrant-client
-uv sync --extra ml     # torch, transformers, peft, accelerate, bitsandbytes (Linux GPU)
-uv sync --extra mcp    # official MCP SDK
-uv sync --extra otel   # OpenTelemetry OTLP exporter (Arize Phoenix / Langfuse)
+uv run uvicorn enterprise_rag.api:app
+uv run uvicorn ai_gateway.api:app --port 8001
 ```
+
+With Docker: `docker compose up --build`.
+
+The APIs have no authentication or rate limiting yet. Do not expose them publicly with a paid key.
+
+## Quality checks
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run python scripts/check_no_comments.py
+uv run pre-commit install
+```
+
+## License
+
+MIT, see [LICENSE](./LICENSE).

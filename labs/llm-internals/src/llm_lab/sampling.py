@@ -5,6 +5,8 @@ from pydantic import BaseModel
 
 from llm_lab.attention import softmax
 
+PROBABILITY_FLOOR = 1e-12
+
 
 class SamplingStats(BaseModel):
     temperature: float
@@ -16,7 +18,6 @@ class SamplingStats(BaseModel):
 
 def apply_temperature(logits: np.ndarray, temperature: float) -> np.ndarray:
     if temperature <= 0:
-        # Greedy argmax limit.
         probs = np.zeros_like(logits, dtype=np.float64)
         probs[int(np.argmax(logits))] = 1.0
         return probs
@@ -24,30 +25,30 @@ def apply_temperature(logits: np.ndarray, temperature: float) -> np.ndarray:
 
 
 def apply_top_p(probs: np.ndarray, top_p: float) -> np.ndarray:
-    """Nucleus sampling: keep the smallest set of highest-probability tokens whose sum >= top_p."""
     if top_p >= 1.0:
-        return probs / np.sum(probs)
+        normalized: np.ndarray = probs / np.sum(probs)
+        return normalized
     order = np.argsort(-probs)
     sorted_probs = probs[order]
     cum = np.cumsum(sorted_probs)
     keep_mask = cum <= top_p
-    # Always keep at least the token that crosses the top_p threshold.
     first_cross = int(np.argmax(cum >= top_p))
     keep_mask[: first_cross + 1] = True
 
     filtered = np.zeros_like(probs)
     filtered[order[keep_mask]] = sorted_probs[keep_mask]
-    return filtered / np.sum(filtered)
+    renormalized: np.ndarray = filtered / np.sum(filtered)
+    return renormalized
 
 
 def distribution_stats(logits: np.ndarray, temperature: float, top_p: float) -> SamplingStats:
     probs = apply_top_p(apply_temperature(logits, temperature), top_p)
-    nz = probs[probs > 1e-12]
+    nz = probs[probs > PROBABILITY_FLOOR]
     entropy = float(-np.sum(nz * np.log2(nz)))
     return SamplingStats(
         temperature=temperature,
         top_p=top_p,
-        kept_tokens=int(np.sum(probs > 1e-12)),
+        kept_tokens=int(np.sum(probs > PROBABILITY_FLOOR)),
         entropy_bits=round(entropy, 4),
         top_token_prob=round(float(np.max(probs)), 4),
     )

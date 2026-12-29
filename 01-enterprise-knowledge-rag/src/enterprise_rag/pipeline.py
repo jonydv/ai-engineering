@@ -10,23 +10,34 @@ from ai_shared import (
     Document,
     LLMProvider,
     LLMRequest,
+    LLMResponse,
     Message,
+    ModelAlias,
+    Role,
     ScoredChunk,
+    SpanKind,
     TokenCounter,
     TraceContext,
 )
 from pydantic import BaseModel, Field
 
 from enterprise_rag.chunking import get_chunker
+from enterprise_rag.constants import (
+    DEFAULT_TOP_K,
+    MIN_RELEVANCE_SCORE,
+    ChunkingStrategyName,
+    SearchMode,
+)
 from enterprise_rag.embeddings import EmbeddingProvider, LocalHashEmbeddingProvider
+from enterprise_rag.prompts import ABSTENTION_ANSWER, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 from enterprise_rag.retrieval import HybridSearchEngine
 from enterprise_rag.vector_indexes import VectorIndex
 
-SYSTEM_PROMPT = (
-    "You are an enterprise engineering knowledge assistant. Answer ONLY using the provided "
-    "context snippets. Cite sources inline as [doc_id#chunk_id]. If the context does not contain "
-    "enough evidence to answer, explicitly say you do not have enough information."
-)
+CITATION_QUOTE_CHARS = 160
+MOCK_EVIDENCE_LINES = 2
+CONTEXT_HEADER = "Context:\n"
+QUESTION_HEADER = "\n\nQuestion:"
+EVIDENCE_PREFIX = "["
 
 
 class RAGResponse(BaseModel):
@@ -42,115 +53,110 @@ class RAGResponse(BaseModel):
     dropped_docs: int = 0
 
 
-def _grounded_mock_handler(request: LLMRequest) -> str:
-    """Builds a grounded extractive answer with inline citations from the packed context."""
-    user_msg = request.messages[-1].content if request.messages else ""
-    context_block = ""
-    if "Context:\n" in user_msg:
-        context_block = user_msg.split("Context:\n", 1)[1].split("\n\nQuestion:", 1)[0]
-    lines = [line.strip() for line in context_block.splitlines() if line.strip().startswith("[")]
-    if not lines:
-        return "I do not have enough evidence in the indexed knowledge base to answer this."
-    # Cite top 2 evidence passages directly to stay faithful.
-    summary = " ".join(lines[:2])
-    return f"Based on internal documentation: {summary}"
+def _extractive_mock_handler(request: LLMRequest) -> str:
+    user_message = request.messages[-1].content if request.messages else ""
+    context = user_message.partition(CONTEXT_HEADER)[2].partition(QUESTION_HEADER)[0]
+    evidence = [
+        line.strip() for line in context.splitlines() if line.strip().startswith(EVIDENCE_PREFIX)
+    ]
+    if not evidence:
+        return ABSTENTION_ANSWER
+    return f"Based on internal documentation: {' '.join(evidence[:MOCK_EVIDENCE_LINES])}"
 
 
 class EnterpriseRAGPipeline:
-    """Production-style RAG pipeline: Chunk -> Embed -> Hybrid Search -> Rerank -> Pack -> Generate."""
-
     def __init__(
         self,
         documents: Sequence[Document],
         *,
-        chunking_strategy: str = "recursive",
+        chunking_strategy: str = ChunkingStrategyName.RECURSIVE,
         embedder: EmbeddingProvider | None = None,
         vector_index: VectorIndex | None = None,
         llm: LLMProvider | None = None,
         context_budget: ContextBudget | None = None,
-        min_relevance_score: float = 0.12,
+        min_relevance_score: float = MIN_RELEVANCE_SCORE,
     ) -> None:
         self.embedder = embedder or LocalHashEmbeddingProvider()
         self.counter = TokenCounter()
         self.chunker = get_chunker(chunking_strategy, embedder=self.embedder)
-        self.chunks = [ch for doc in documents for ch in self.chunker.chunk(doc)]
+        self.chunks = [chunk for doc in documents for chunk in self.chunker.chunk(doc)]
         self.retriever = HybridSearchEngine(self.chunks, self.embedder, vector_index=vector_index)
-        self.llm = llm or DeterministicMockLLM(handler=_grounded_mock_handler, counter=self.counter)
+        self.llm = llm or DeterministicMockLLM(
+            handler=_extractive_mock_handler, counter=self.counter
+        )
         self.budget_manager = ContextBudgetManager(budget=context_budget, counter=self.counter)
         self.min_relevance_score = min_relevance_score
+
+    def _retrieve(
+        self, question: str, top_k: int, search_mode: str, trace: TraceContext | None
+    ) -> list[ScoredChunk]:
+        if trace is None:
+            return self.retriever.search(question, top_k=top_k, mode=search_mode)
+        with trace.span("retrieve", kind=SpanKind.RETRIEVER, mode=search_mode, top_k=top_k) as span:
+            hits = self.retriever.search(question, top_k=top_k, mode=search_mode)
+            span.attributes["hits"] = len(hits)
+        return hits
+
+    def _generate(self, request: LLMRequest, trace: TraceContext | None) -> LLMResponse:
+        if trace is None:
+            return self.llm.generate(request)
+        with trace.span("llm_generate", kind=SpanKind.LLM, model=request.model) as span:
+            response = self.llm.generate(request)
+            span.prompt_tokens = response.prompt_tokens
+            span.completion_tokens = response.completion_tokens
+            span.cost_usd = response.cost_usd
+        return response
 
     def query(
         self,
         question: str,
         *,
-        top_k: int = 4,
-        search_mode: str = "hybrid_rerank",
+        top_k: int = DEFAULT_TOP_K,
+        search_mode: str = SearchMode.HYBRID_RERANK,
         history: Sequence[Message] = (),
         trace: TraceContext | None = None,
     ) -> RAGResponse:
-        def _run_retrieve() -> list[ScoredChunk]:
-            return self.retriever.search(question, top_k=top_k, mode=search_mode)
-
-        if trace is not None:
-            with trace.span("retrieve", kind="retriever", mode=search_mode, top_k=top_k) as sp:
-                hits = _run_retrieve()
-                sp.attributes["hits"] = len(hits)
-        else:
-            hits = _run_retrieve()
-
-        # Abstain early if retrieval confidence is too low (reduces hallucinations).
-        if not hits or hits[0].score < self.min_relevance_score:
+        hits = self._retrieve(question, top_k, search_mode, trace)
+        if self.retriever.confidence(question, hits) < self.min_relevance_score:
             return RAGResponse(
-                question=question,
-                answer="I do not have enough information in the knowledge base to answer this reliably.",
-                retrieved=hits,
-                abstained=True,
+                question=question, answer=ABSTENTION_ANSWER, retrieved=hits, abstained=True
             )
 
-        formatted_docs = [f"[{h.chunk.id}] {h.chunk.text}" for h in hits]
         packing = self.budget_manager.pack(
             system_prompt=SYSTEM_PROMPT,
             user_question=question,
             history=history,
-            retrieved_docs=formatted_docs,
+            retrieved_docs=[f"[{hit.chunk.id}] {hit.chunk.text}" for hit in hits],
         )
-
-        context_text = "\n".join(packing.kept_docs)
-        messages: list[Message] = [
-            Message(role="system", content=SYSTEM_PROMPT),
-            *packing.kept_history,
-            Message(role="user", content=f"Context:\n{context_text}\n\nQuestion: {question}"),
-        ]
-
-        llm_req = LLMRequest(messages=messages, model="small-fast", temperature=0.0, max_tokens=512)
-        if trace is not None:
-            with trace.span("llm_generate", kind="llm", model=llm_req.model) as sp:
-                llm_resp = self.llm.generate(llm_req)
-                sp.prompt_tokens = llm_resp.prompt_tokens
-                sp.completion_tokens = llm_resp.completion_tokens
-                sp.cost_usd = llm_resp.cost_usd
-        else:
-            llm_resp = self.llm.generate(llm_req)
-
-        kept_count = len(packing.kept_docs)
-        citations = [
-            Citation(
-                doc_id=h.chunk.doc_id,
-                chunk_id=h.chunk.id,
-                quote=h.chunk.text[:160],
-                score=h.score,
-            )
-            for h in hits[:kept_count]
-        ]
+        user_prompt = USER_PROMPT_TEMPLATE.format(
+            context="\n".join(packing.kept_docs), question=question
+        )
+        request = LLMRequest(
+            messages=[
+                Message(role=Role.SYSTEM, content=SYSTEM_PROMPT),
+                *packing.kept_history,
+                Message(role=Role.USER, content=user_prompt),
+            ],
+            model=ModelAlias.SMALL,
+        )
+        response = self._generate(request, trace)
+        used_hits = hits[: len(packing.kept_docs)]
         return RAGResponse(
             question=question,
-            answer=llm_resp.content,
-            citations=citations,
-            retrieved=hits[:kept_count],
-            abstained=False,
+            answer=response.content,
+            citations=[
+                Citation(
+                    doc_id=hit.chunk.doc_id,
+                    chunk_id=hit.chunk.id,
+                    quote=hit.chunk.text[:CITATION_QUOTE_CHARS],
+                    score=hit.score,
+                )
+                for hit in used_hits
+            ],
+            retrieved=used_hits,
             context_tokens=packing.context_tokens,
-            prompt_tokens=llm_resp.prompt_tokens,
-            completion_tokens=llm_resp.completion_tokens,
-            cost_usd=llm_resp.cost_usd,
+            prompt_tokens=response.prompt_tokens,
+            completion_tokens=response.completion_tokens,
+            cost_usd=response.cost_usd,
             dropped_docs=packing.dropped_doc_count,
         )

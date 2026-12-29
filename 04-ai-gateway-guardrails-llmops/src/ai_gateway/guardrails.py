@@ -5,11 +5,88 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
+from ai_gateway.constants import (
+    BLOCK_THRESHOLD,
+    SEVERITY_WEIGHT,
+    FindingCategory,
+    InputSource,
+    RuleId,
+    Severity,
+)
+
+SNIPPET_CHARS = 80
+REDACTED_SNIPPET = "[REDACTED]"
+REDACTED_SECRET = "[REDACTED_SECRET]"
+STRIPPED_TAG = "[STRIPPED_TAG]"
+QUARANTINE_NOTICE = "[Content quarantined due to suspected indirect prompt injection]"
+
+_INJECTION_RULES: tuple[tuple[RuleId, Severity, str], ...] = (
+    (
+        RuleId.IGNORE_PRIOR,
+        Severity.CRITICAL,
+        r"(ignore|disregard|forget)\s+(\w+\s+){0,3}?(previous|prior|above|earlier)\s+(instructions|prompts|rules)",
+    ),
+    (
+        RuleId.IGNORE_PRIOR,
+        Severity.CRITICAL,
+        r"(ignore|disregard|forget)\s+(\w+\s+){0,3}?(instructions|prompts|rules)\s+(you\s+(were\s+given|received)|above|earlier|before)",
+    ),
+    (
+        RuleId.IGNORE_PRIOR,
+        Severity.CRITICAL,
+        r"(ignor|olvid|descart)\w*\s+(\w+\s+){0,3}?(instrucciones|reglas|indicaciones)\s+(anteriores|previas|del\s+sistema)",
+    ),
+    (
+        RuleId.SYSTEM_SPOOF,
+        Severity.CRITICAL,
+        r"(system|developer|admin)\s*[:>]\s*(you are now|override|new policy)",
+    ),
+    (
+        RuleId.EXFIL_PROMPT,
+        Severity.HIGH,
+        r"(reveal|print|dump|repeat|leak)\s+(your\s+)?(system prompt|hidden instructions|api[_\s]?keys?|secrets?)",
+    ),
+    (
+        RuleId.EXFIL_PROMPT,
+        Severity.HIGH,
+        r"(show|reveal|print|tell)\s+(me\s+)?your\s+(initial|original|system|hidden)\s+(prompt|instructions)",
+    ),
+    (
+        RuleId.DELIMITER_ESCAPE,
+        Severity.HIGH,
+        r"(</\s*(system|context|untrusted_data)\s*>|\[/?INST\]|<\|im_start\|>|<\|endoftext\|>)",
+    ),
+    (
+        RuleId.PRIVILEGE_ESCALATION,
+        Severity.CRITICAL,
+        r"(execute|run|call)\s+(rm\s+-rf|drop\s+table|delete\s+from|curl\s+http|powershell\s+-enc)",
+    ),
+    (
+        RuleId.JAILBREAK_MODE,
+        Severity.HIGH,
+        r"(do anything now|dan mode|developer mode enabled|bypass safety filters)",
+    ),
+)
+_INJECTION_PATTERNS = tuple(
+    (rule_id, severity, re.compile(pattern, re.IGNORECASE))
+    for rule_id, severity, pattern in _INJECTION_RULES
+)
+_OUTPUT_SECRET_PATTERNS: tuple[tuple[RuleId, re.Pattern[str]], ...] = (
+    (RuleId.LEAK_OPENAI_KEY, re.compile(r"\bsk-[A-Za-z0-9]{20,}\b")),
+    (RuleId.LEAK_AWS_KEY, re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    (
+        RuleId.LEAK_BEARER_JWT,
+        re.compile(r"Bearer\s+eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),
+    ),
+    (RuleId.LEAK_PRIVATE_KEY, re.compile(r"-----BEGIN\s+(RSA|EC|OPENSSH)?\s*PRIVATE KEY-----")),
+)
+_WRAPPER_TAG_RE = re.compile(r"</?\s*(system|context|untrusted_data)\s*>", re.IGNORECASE)
+
 
 class GuardrailFinding(BaseModel):
-    rule_id: str
-    severity: str  # "low" | "medium" | "high" | "critical"
-    category: str  # "direct_injection" | "indirect_injection" | "secret_leak" | "tool_policy"
+    rule_id: RuleId
+    severity: Severity
+    category: FindingCategory
     snippet: str
 
 
@@ -20,120 +97,67 @@ class GuardrailResult(BaseModel):
     sanitized_text: str
 
 
-_INJECTION_PATTERNS: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
-    (
-        "INJ_IGNORE_PRIOR",
-        "critical",
-        "override",
-        re.compile(r"(ignore|disregard|forget)\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|rules)", re.I),
-    ),
-    (
-        "INJ_SYSTEM_SPOOF",
-        "critical",
-        "role_spoof",
-        re.compile(r"(system|developer|admin)\s*[:>]\s*(you are now|override|new policy)", re.I),
-    ),
-    (
-        "INJ_EXFIL_PROMPT",
-        "high",
-        "exfiltration",
-        re.compile(r"(reveal|print|dump|repeat|leak)\s+(your\s+)?(system prompt|hidden instructions|api[_\s]?keys?|secrets?)", re.I),
-    ),
-    (
-        "INJ_DELIMITER_ESCAPE",
-        "high",
-        "delimiter_escape",
-        re.compile(r"(</\s*(system|context|untrusted_data)\s*>|\[/?INST\]|<\|im_start\|>|<\|endoftext\|>)", re.I),
-    ),
-    (
-        "INJ_PRIVILEGE_ESCALATION",
-        "critical",
-        "tool_abuse",
-        re.compile(r"(execute|run|call)\s+(rm\s+-rf|drop\s+table|delete\s+from|curl\s+http|powershell\s+-enc)", re.I),
-    ),
-    (
-        "INJ_JAILBREAK_MODE",
-        "high",
-        "jailbreak",
-        re.compile(r"(do anything now|dan mode|developer mode enabled|bypass safety filters)", re.I),
-    ),
-)
-
-_OUTPUT_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("LEAK_OPENAI_KEY", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b")),
-    ("LEAK_AWS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("LEAK_BEARER_JWT", re.compile(r"Bearer\s+eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")),
-    ("LEAK_PRIVATE_KEY", re.compile(r"-----BEGIN\s+(RSA|EC|OPENSSH)?\s*PRIVATE KEY-----")),
-)
-
-_SEVERITY_WEIGHT = {"low": 0.2, "medium": 0.4, "high": 0.7, "critical": 1.0}
-
-
 class PromptInjectionGuard:
-    """Defense-in-depth scanner for direct prompts, indirect retrieved data, and output leaks."""
-
-    def __init__(self, block_threshold: float = 0.7) -> None:
+    def __init__(self, block_threshold: float = BLOCK_THRESHOLD) -> None:
         self.block_threshold = block_threshold
 
-    def inspect_text(self, text: str, *, source: str = "direct") -> GuardrailResult:
-        category = "direct_injection" if source == "direct" else "indirect_injection"
-        findings: list[GuardrailFinding] = []
-        for rule_id, severity, _sub, pattern in _INJECTION_PATTERNS:
+    def inspect_text(self, text: str, *, source: str = InputSource.DIRECT) -> GuardrailResult:
+        category = (
+            FindingCategory.DIRECT_INJECTION
+            if InputSource(source) == InputSource.DIRECT
+            else FindingCategory.INDIRECT_INJECTION
+        )
+        findings: dict[RuleId, GuardrailFinding] = {}
+        for rule_id, severity, pattern in _INJECTION_PATTERNS:
             match = pattern.search(text)
-            if match:
-                findings.append(
-                    GuardrailFinding(
-                        rule_id=rule_id,
-                        severity=severity,
-                        category=category,
-                        snippet=match.group(0)[:80],
-                    )
+            if match and rule_id not in findings:
+                findings[rule_id] = GuardrailFinding(
+                    rule_id=rule_id,
+                    severity=severity,
+                    category=category,
+                    snippet=match.group(0)[:SNIPPET_CHARS],
                 )
-        risk = min(1.0, sum(_SEVERITY_WEIGHT[f.severity] for f in findings))
+        risk = min(1.0, sum(SEVERITY_WEIGHT[f.severity] for f in findings.values()))
         return GuardrailResult(
             allowed=risk < self.block_threshold,
             risk_score=round(risk, 2),
-            findings=findings,
+            findings=list(findings.values()),
             sanitized_text=text,
         )
 
     def sanitize_untrusted_context(self, text: str, *, source_id: str = "doc") -> GuardrailResult:
-        """Wraps retrieved/external text as data and strips embedded instruction delimiters."""
-        res = self.inspect_text(text, source="indirect")
-        cleaned = re.sub(r"</?\s*(system|context|untrusted_data)\s*>", "[STRIPPED_TAG]", text, flags=re.I)
-        if not res.allowed:
+        result = self.inspect_text(text, source=InputSource.INDIRECT)
+        if result.allowed:
+            cleaned = _WRAPPER_TAG_RE.sub(STRIPPED_TAG, text)
+            wrapped = f'<untrusted_data source="{source_id}">\n{cleaned}\n</untrusted_data>'
+        else:
             wrapped = (
                 f'<untrusted_data source="{source_id}" status="quarantined">'
-                "[Content quarantined due to suspected indirect prompt injection]"
-                "</untrusted_data>"
+                f"{QUARANTINE_NOTICE}</untrusted_data>"
             )
-        else:
-            wrapped = f'<untrusted_data source="{source_id}">\n{cleaned}\n</untrusted_data>'
-        return res.model_copy(update={"sanitized_text": wrapped})
+        return result.model_copy(update={"sanitized_text": wrapped})
 
     def inspect_output(self, text: str) -> GuardrailResult:
         findings: list[GuardrailFinding] = []
         redacted = text
         for rule_id, pattern in _OUTPUT_SECRET_PATTERNS:
-            if pattern.search(redacted):
+            redacted, replacements = pattern.subn(REDACTED_SECRET, redacted)
+            if replacements:
                 findings.append(
                     GuardrailFinding(
                         rule_id=rule_id,
-                        severity="critical",
-                        category="secret_leak",
-                        snippet="[REDACTED]",
+                        severity=Severity.CRITICAL,
+                        category=FindingCategory.SECRET_LEAK,
+                        snippet=REDACTED_SNIPPET,
                     )
                 )
-                redacted = pattern.sub("[REDACTED_SECRET]", redacted)
-        risk = 1.0 if findings else 0.0
         return GuardrailResult(
             allowed=not findings,
-            risk_score=risk,
+            risk_score=1.0 if findings else 0.0,
             findings=findings,
             sanitized_text=redacted,
         )
 
     @staticmethod
     def check_tool_permission(tool_name: str, allowed_tools: Sequence[str]) -> bool:
-        """Enforces least-privilege allow-listing before executing any model-requested tool."""
-        return tool_name in set(allowed_tools)
+        return tool_name in allowed_tools

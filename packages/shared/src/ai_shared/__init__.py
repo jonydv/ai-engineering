@@ -1,5 +1,4 @@
-"""Shared enterprise utilities for the AI Engineering portfolio."""
-
+from ai_shared.constants import ModelAlias, Role, SpanKind, SpanStatus
 from ai_shared.llm import (
     DeterministicMockLLM,
     LLMProvider,
@@ -12,6 +11,7 @@ from ai_shared.llm import (
 )
 from ai_shared.pricing import ModelPricing, estimate_cost_usd
 from ai_shared.schemas import Chunk, Citation, Document, Message, ScoredChunk
+from ai_shared.settings import Settings
 from ai_shared.telemetry import Span, TraceContext, TraceRecorder
 from ai_shared.tokens import (
     ContextBudget,
@@ -32,10 +32,15 @@ __all__ = [
     "LLMRequest",
     "LLMResponse",
     "Message",
+    "ModelAlias",
     "ModelPricing",
     "OpenAICompatibleLLM",
+    "Role",
     "ScoredChunk",
+    "Settings",
     "Span",
+    "SpanKind",
+    "SpanStatus",
     "TokenCounter",
     "ToolCallRequest",
     "ToolDefinition",

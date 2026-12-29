@@ -40,7 +40,12 @@ def test_vector_indexes_return_top_k():
     rng = np.random.default_rng(1)
     vecs = rng.normal(size=(120, 64)).astype(np.float32)
     q = vecs[10]
-    for idx in (FlatIndex(), HNSWIndex(max_neighbors=8, ef_search=24), IVFIndex(nlist=8, nprobe=8), PQIndex(m=8, nsub=8)):
+    for idx in (
+        FlatIndex(),
+        HNSWIndex(max_neighbors=8, ef_search=24),
+        IVFIndex(nlist=8, nprobe=8),
+        PQIndex(m=8, nsub=8),
+    ):
         idx.build(vecs)
         ids, scores = idx.search(q, k=5)
         assert len(ids) == 5
@@ -58,6 +63,8 @@ def test_rrf_combines_lists_and_rag_eval_passes():
     assert fused[0].chunk.doc_id == "runbook-payments-rollback"
 
     golden_path = Path(__file__).resolve().parent.parent / "data" / "golden_qa.jsonl"
-    report = evaluate_pipeline(pipeline, load_golden_cases(golden_path), search_mode="hybrid_rerank")
+    report = evaluate_pipeline(
+        pipeline, load_golden_cases(golden_path), search_mode="hybrid_rerank"
+    )
     assert report.passed
     assert report.abstention_accuracy == 1.0

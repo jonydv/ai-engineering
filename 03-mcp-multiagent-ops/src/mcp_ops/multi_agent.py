@@ -24,66 +24,78 @@ class IncidentReport(BaseModel):
 def _researcher_mock(req: LLMRequest) -> str:
     last = req.messages[-1].content
     if "Observation:" not in last:
-        return json.dumps({
-            "thought": "Read payments-api.log to identify the error code and severity.",
-            "action": "files.read_log",
-            "action_input": {"filename": "payments-api.log"},
-            "final_answer": None,
-        })
+        return json.dumps(
+            {
+                "thought": "Read payments-api.log to identify the error code and severity.",
+                "action": "files.read_log",
+                "action_input": {"filename": "payments-api.log"},
+                "final_answer": None,
+            }
+        )
     if "rollback-runbook.md" not in " ".join(m.content for m in req.messages):
-        return json.dumps({
-            "thought": "Found ERR_PAY_502 spike. Check rollback-runbook.md for the remediation step.",
-            "action": "files.read_log",
-            "action_input": {"filename": "rollback-runbook.md"},
-            "final_answer": None,
-        })
-    return json.dumps({
-        "thought": "I have both the error log and the rollback procedure.",
-        "action": None,
-        "action_input": {},
-        "final_answer": "Log shows ERR_PAY_502 at 4.8% (sev1). Runbook instructs `kubectl rollout undo deployment/payments-api -n prod-payments`.",
-    })
+        return json.dumps(
+            {
+                "thought": "Found ERR_PAY_502 spike. Check rollback-runbook.md for the remediation step.",
+                "action": "files.read_log",
+                "action_input": {"filename": "rollback-runbook.md"},
+                "final_answer": None,
+            }
+        )
+    return json.dumps(
+        {
+            "thought": "I have both the error log and the rollback procedure.",
+            "action": None,
+            "action_input": {},
+            "final_answer": "Log shows ERR_PAY_502 at 4.8% (sev1). Runbook instructs `kubectl rollout undo deployment/payments-api -n prod-payments`.",
+        }
+    )
 
 
 def _analyst_mock(req: LLMRequest) -> str:
     last = req.messages[-1].content
     if "Observation:" not in last:
-        return json.dumps({
-            "thought": "Query service_metrics for payments-api error rate and p95 latency trend.",
-            "action": "db.query_metrics",
-            "action_input": {
-                "sql": "SELECT ts, error_rate, p95_ms FROM service_metrics WHERE service = 'payments-api' ORDER BY ts"
-            },
-            "final_answer": None,
-        })
-    return json.dumps({
-        "thought": "Metrics clearly show error rate jumping from 0.3% to 4.8% and p95 latency from 310ms to 1240ms.",
-        "action": None,
-        "action_input": {},
-        "final_answer": f"SQL metrics trend: {last.replace('Observation: ', '')}",
-    })
+        return json.dumps(
+            {
+                "thought": "Query service_metrics for payments-api error rate and p95 latency trend.",
+                "action": "db.query_metrics",
+                "action_input": {
+                    "sql": "SELECT ts, error_rate, p95_ms FROM service_metrics WHERE service = 'payments-api' ORDER BY ts"
+                },
+                "final_answer": None,
+            }
+        )
+    return json.dumps(
+        {
+            "thought": "Metrics clearly show error rate jumping from 0.3% to 4.8% and p95 latency from 310ms to 1240ms.",
+            "action": None,
+            "action_input": {},
+            "final_answer": f"SQL metrics trend: {last.replace('Observation: ', '')}",
+        }
+    )
 
 
 def _responder_mock(req: LLMRequest) -> str:
     last = req.messages[-1].content
     if "Observation:" not in last:
-        return json.dumps({
-            "thought": "Check live deployment state and previous stable version for payments-api.",
-            "action": "api.service_status",
-            "action_input": {"service": "payments-api"},
-            "final_answer": None,
-        })
-    return json.dumps({
-        "thought": "Service is degraded on v2.4.1 with previous stable v2.4.0.",
-        "action": None,
-        "action_input": {},
-        "final_answer": f"Live status: {last.replace('Observation: ', '')}",
-    })
+        return json.dumps(
+            {
+                "thought": "Check live deployment state and previous stable version for payments-api.",
+                "action": "api.service_status",
+                "action_input": {"service": "payments-api"},
+                "final_answer": None,
+            }
+        )
+    return json.dumps(
+        {
+            "thought": "Service is degraded on v2.4.1 with previous stable v2.4.0.",
+            "action": None,
+            "action_input": {},
+            "final_answer": f"Live status: {last.replace('Observation: ', '')}",
+        }
+    )
 
 
 class IncidentOrchestrator:
-    """Orchestrator-Workers multi-agent system with least-privilege MCP tool scopes & Reviewer."""
-
     def __init__(self, mcp_client: OpsMCPClient) -> None:
         self.mcp_client = mcp_client
         self.researcher = ReActAgent(
@@ -105,7 +117,9 @@ class IncidentOrchestrator:
             allowed_tools={"api.service_status"},
         )
 
-    def investigate(self, incident_query: str, *, trace: TraceContext | None = None) -> IncidentReport:
+    def investigate(
+        self, incident_query: str, *, trace: TraceContext | None = None
+    ) -> IncidentReport:
         def _run_all() -> tuple[ReActResult, ReActResult, ReActResult]:
             r_logs = self.researcher.run(incident_query, trace=trace)
             r_sql = self.analyst.run(incident_query, trace=trace)
@@ -118,7 +132,6 @@ class IncidentOrchestrator:
         else:
             r_logs, r_sql, r_status = _run_all()
 
-        # Reviewer specialist checks grounding, completeness, and safety before emitting output.
         review_notes: list[str] = []
         has_error_code = "ERR_PAY_502" in r_logs.final_answer
         has_metrics = "1240" in r_sql.final_answer

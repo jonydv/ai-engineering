@@ -1,15 +1,15 @@
-# 03 — MCP Multi-Agent Ops
+# Incident Operations Agents
 
-SRE & Incident Response copilot using explicit ReAct loops, validated tool calling, an MCP-compatible server with sandboxed resources, and an Orchestrator–Workers multi-agent topology.
+A ReAct loop with validated tool calls over sandboxed logs, a read-only SQLite metrics table and a fake service status API.
 
-## Concepts Covered
+| Module | Content |
+| --- | --- |
+| `tools.py` | Pydantic argument schemas, error envelopes, approval flag, retries on transient errors |
+| `mcp_server.py` | In-process server that imitates the MCP request shapes; it does not speak the protocol |
+| `react_agent.py` | Reason, act, observe loop with step limit and repeated-call detection |
+| `multi_agent.py` | Three scripted workers and a rule-based reviewer |
 
-- **ReAct Agent Loop** — `Reason -> Act -> Observe -> Finish` with loop detection and `max_steps` (`src/mcp_ops/react_agent.py`)
-- **Tool Calling** — Pydantic v2 schemas, error envelopes, retries, approval gates (`src/mcp_ops/tools.py`)
-- **Model Context Protocol (MCP)** — JSON-RPC `initialize`, `tools/list`, `tools/call` across sandboxed files, read-only SQLite, and service status API (`src/mcp_ops/mcp_server.py`)
-- **Multi-Agent Systems** — Orchestrator coordinating Researcher, Data Analyst, Status Agent, and Reviewer (`src/mcp_ops/multi_agent.py`)
-
-## Run Locally
+The model responses in the demo are scripted: it shows the control flow, not model reasoning.
 
 ```bash
 uv run python 03-mcp-multiagent-ops/scripts/run_incident_demo.py

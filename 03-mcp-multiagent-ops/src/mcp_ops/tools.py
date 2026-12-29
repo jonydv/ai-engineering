@@ -7,6 +7,8 @@ from typing import Any
 from ai_shared import ToolDefinition
 from pydantic import BaseModel, ValidationError
 
+RETRYABLE_ERRORS = (TimeoutError, ConnectionError)
+
 
 class ToolResult(BaseModel):
     tool_name: str
@@ -17,15 +19,13 @@ class ToolResult(BaseModel):
 
 
 class RegisteredTool:
-    """Strongly typed callable tool with Pydantic schema validation and safety metadata."""
-
     def __init__(
         self,
         *,
         name: str,
         description: str,
         args_model: type[BaseModel],
-        handler: Callable[[BaseModel], Any],
+        handler: Callable[[Any], Any],
         read_only: bool = True,
         requires_approval: bool = False,
         max_retries: int = 1,
@@ -75,6 +75,8 @@ class RegisteredTool:
                 )
             except Exception as exc:
                 last_err = f"{type(exc).__name__}: {exc}"
+                if not isinstance(exc, RETRYABLE_ERRORS):
+                    break
                 if attempt < self.max_retries:
                     time.sleep(0.01 * (attempt + 1))
 

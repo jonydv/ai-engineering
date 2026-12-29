@@ -6,11 +6,11 @@ import numpy as np
 def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     shifted = x - np.max(x, axis=axis, keepdims=True)
     exp = np.exp(shifted)
-    return exp / np.sum(exp, axis=axis, keepdims=True)
+    probabilities: np.ndarray = exp / np.sum(exp, axis=axis, keepdims=True)
+    return probabilities
 
 
 def causal_mask(seq_len: int) -> np.ndarray:
-    """Boolean mask where True marks future positions that cannot be attended to."""
     return np.triu(np.ones((seq_len, seq_len), dtype=bool), k=1)
 
 
@@ -21,7 +21,6 @@ def scaled_dot_product_attention(
     *,
     mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Attention(Q, K, V) = softmax((Q @ K^T) / sqrt(d_k)) @ V."""
     d_k = q.shape[-1]
     scores = (q @ np.swapaxes(k, -1, -2)) / np.sqrt(float(d_k))
     if mask is not None:
@@ -32,8 +31,6 @@ def scaled_dot_product_attention(
 
 
 class MultiHeadSelfAttention:
-    """Pure-NumPy Multi-Head Causal Self-Attention for transparent inspection & unit testing."""
-
     def __init__(self, d_model: int = 32, num_heads: int = 4, seed: int = 42) -> None:
         if d_model % num_heads != 0:
             raise ValueError("d_model must be divisible by num_heads")
@@ -48,7 +45,6 @@ class MultiHeadSelfAttention:
         self.w_o = rng.normal(0, scale, size=(d_model, d_model)).astype(np.float32)
 
     def forward(self, x: np.ndarray, *, causal: bool = True) -> tuple[np.ndarray, np.ndarray]:
-        """Forward pass on input embeddings `x` of shape (seq_len, d_model)."""
         seq_len, _ = x.shape
         q = (x @ self.w_q).reshape(seq_len, self.num_heads, self.d_head).transpose(1, 0, 2)
         k = (x @ self.w_k).reshape(seq_len, self.num_heads, self.d_head).transpose(1, 0, 2)

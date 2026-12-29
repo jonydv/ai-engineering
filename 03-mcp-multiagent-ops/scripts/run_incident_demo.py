@@ -1,5 +1,3 @@
-"""End-to-end demo: MCP Server -> Orchestrator -> 3 ReAct Workers -> Reviewer + Trace Waterfall."""
-
 from __future__ import annotations
 
 from ai_shared import TraceRecorder

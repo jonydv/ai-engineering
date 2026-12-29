@@ -8,6 +8,23 @@ from pydantic import BaseModel, Field
 
 from mcp_ops.tools import RegisteredTool, ToolRegistry, ToolResult
 
+METRICS_TABLE = "service_metrics"
+ALLOWED_SQL_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION})
+
+
+def _authorize_metrics_read(
+    action: int,
+    target: str | None,
+    _column: str | None,
+    _database: str | None,
+    _source: str | None,
+) -> int:
+    if action in ALLOWED_SQL_ACTIONS:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_READ and target == METRICS_TABLE:
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
 
 class ReadLogArgs(BaseModel):
     filename: str = Field(description="Log or runbook filename inside the sandbox directory.")
@@ -22,13 +39,6 @@ class ServiceStatusArgs(BaseModel):
 
 
 class OpsMCPServer:
-    """In-process MCP-compatible server exposing sandboxed Files, SQLite DB, and Status API.
-
-    Follows the Model Context Protocol JSON-RPC shape (`initialize`, `tools/list`, `tools/call`)
-    so any host application can decouple tools from model providers. Swap the transport for
-    `mcp.server.fastmcp` (`--extra mcp`) when running as a standalone stdio/SSE process.
-    """
-
     SERVER_NAME = "enterprise-ops-mcp"
     PROTOCOL_VERSION = "2025-03-26"
 
@@ -36,6 +46,7 @@ class OpsMCPServer:
         self.sandbox_dir = sandbox_dir
         self._conn = sqlite3.connect(":memory:")
         self._seed_database()
+        self._conn.set_authorizer(_authorize_metrics_read)
         self._virtual_files = {
             "payments-api.log": (
                 "2026-12-28T10:12:01Z ERROR checkout ERR_PAY_502 upstream timeout (tag=v2.4.1)\n"
@@ -49,8 +60,18 @@ class OpsMCPServer:
             ),
         }
         self._service_status = {
-            "payments-api": {"state": "degraded", "version": "v2.4.1", "prev_stable": "v2.4.0", "p95_ms": 1240},
-            "auth-gateway": {"state": "healthy", "version": "v1.9.3", "prev_stable": "v1.9.2", "p95_ms": 82},
+            "payments-api": {
+                "state": "degraded",
+                "version": "v2.4.1",
+                "prev_stable": "v2.4.0",
+                "p95_ms": 1240,
+            },
+            "auth-gateway": {
+                "state": "healthy",
+                "version": "v1.9.3",
+                "prev_stable": "v1.9.2",
+                "p95_ms": 82,
+            },
         }
         self.registry = self._build_registry()
 
@@ -71,7 +92,6 @@ class OpsMCPServer:
         self._conn.commit()
 
     def _read_file(self, args: ReadLogArgs) -> str:
-        # Prevent path traversal outside sandbox.
         if ".." in args.filename or "/" in args.filename or "\\" in args.filename:
             raise ValueError("Path traversal blocked by MCP file sandbox.")
         if self.sandbox_dir is not None:
@@ -84,16 +104,10 @@ class OpsMCPServer:
         return self._virtual_files[args.filename]
 
     def _query_sql(self, args: QuerySQLArgs) -> list[dict[str, Any]]:
-        normalized = args.sql.strip().upper()
-        if not normalized.startswith("SELECT"):
-            raise PermissionError("Only read-only SELECT queries are allowed on MCP SQL resource.")
-        forbidden = ("INSERT ", "UPDATE ", "DELETE ", "DROP ", "ALTER ", "ATTACH ", "PRAGMA ")
-        if any(kw in normalized for kw in forbidden):
-            raise PermissionError("Mutating SQL keyword rejected.")
-        cur = self._conn.cursor()
-        cur.execute(args.sql)
-        cols = [d[0] for d in cur.description]
-        return [dict(zip(cols, row, strict=False)) for row in cur.fetchall()]
+        cursor = self._conn.cursor()
+        cursor.execute(args.sql)
+        columns = [column[0] for column in cursor.description]
+        return [dict(zip(columns, row, strict=False)) for row in cursor.fetchall()]
 
     def _get_service_status(self, args: ServiceStatusArgs) -> dict[str, Any]:
         if args.service not in self._service_status:
@@ -107,7 +121,7 @@ class OpsMCPServer:
                 name="files.read_log",
                 description="Read a sandboxed log or runbook file.",
                 args_model=ReadLogArgs,
-                handler=self._read_file,  # type: ignore[arg-type]
+                handler=self._read_file,
                 read_only=True,
             )
         )
@@ -116,7 +130,7 @@ class OpsMCPServer:
                 name="db.query_metrics",
                 description="Run a read-only SELECT query on service_metrics.",
                 args_model=QuerySQLArgs,
-                handler=self._query_sql,  # type: ignore[arg-type]
+                handler=self._query_sql,
                 read_only=True,
             )
         )
@@ -125,14 +139,13 @@ class OpsMCPServer:
                 name="api.service_status",
                 description="Fetch live deployment version and latency for a microservice.",
                 args_model=ServiceStatusArgs,
-                handler=self._get_service_status,  # type: ignore[arg-type]
+                handler=self._get_service_status,
                 read_only=True,
             )
         )
         return reg
 
     def handle_rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Minimal JSON-RPC handler mirroring MCP's lifecycle and tool protocol."""
         params = params or {}
         if method == "initialize":
             return {
@@ -149,8 +162,6 @@ class OpsMCPServer:
 
 
 class OpsMCPClient:
-    """Thin MCP host-side client that discovers and invokes tools exposed by an OpsMCPServer."""
-
     def __init__(self, server: OpsMCPServer) -> None:
         self.server = server
         self.server_info: dict[str, Any] = {}

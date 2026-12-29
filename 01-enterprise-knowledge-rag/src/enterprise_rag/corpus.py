@@ -4,7 +4,6 @@ from ai_shared import Document
 
 
 def load_sample_enterprise_corpus() -> list[Document]:
-    """Curated enterprise engineering corpus (runbooks, RFCs, security policies, postmortems)."""
     return [
         Document(
             id="runbook-payments-rollback",

@@ -1,5 +1,3 @@
-"""Benchmark C-R-T-B cost & latency optimizations vs unoptimized frontier-only baseline."""
-
 from __future__ import annotations
 
 from ai_gateway.gateway import AIGateway
@@ -19,17 +17,21 @@ def main() -> None:
     ]
     traffic = [
         "What is our RPO target?",
-        "What is our RPO target?",  # cache hit
+        "What is our RPO target?",
         "How do I check Redis hit rate?",
-        "How do I check Redis hit rate?",  # cache hit
+        "How do I check Redis hit rate?",
         "What is the SOC2 key rotation interval?",
-        "What is the SOC2 key rotation interval?",  # cache hit
-        "Compare HNSW vs IVF trade-offs and design a multi-step migration architecture?",  # frontier
-        "Debug the incident root cause across auth SQL logs and suggest a security audit?",  # frontier
+        "What is the SOC2 key rotation interval?",
+        "Compare HNSW vs IVF trade-offs and design a multi-step migration architecture?",
+        "Debug the incident root cause across auth SQL logs and suggest a security audit?",
     ]
 
-    baseline_gw = AIGateway(llm=DeterministicMockLLM(handler=_latency_sim_handler, simulated_latency_ms=4.0))
-    opt_gw = AIGateway(llm=DeterministicMockLLM(handler=_latency_sim_handler, simulated_latency_ms=4.0))
+    baseline_gw = AIGateway(
+        llm=DeterministicMockLLM(handler=_latency_sim_handler, simulated_latency_ms=4.0)
+    )
+    opt_gw = AIGateway(
+        llm=DeterministicMockLLM(handler=_latency_sim_handler, simulated_latency_ms=4.0)
+    )
 
     base_cost = 0.0
     base_tokens = 0

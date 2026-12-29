@@ -25,11 +25,6 @@ def benchmark_kv_cache(
     d_model: int = 128,
     seed: int = 42,
 ) -> KVCacheBenchmarkResult:
-    """Compare autoregressive self-attention decode WITHOUT vs WITH KV Cache.
-
-    Without cache: every new token recomputes K and V for the entire sequence (O(T^2)).
-    With cache: prefill runs once on the prompt; each decode step projects only the new token (O(T)).
-    """
     rng = np.random.default_rng(seed)
     scale = 1.0 / np.sqrt(d_model)
     w_q = rng.normal(0, scale, size=(d_model, d_model)).astype(np.float32)
@@ -39,7 +34,6 @@ def benchmark_kv_cache(
     prompt = rng.normal(0, 1, size=(prompt_len, d_model)).astype(np.float32)
     new_tokens = rng.normal(0, 1, size=(decode_steps, d_model)).astype(np.float32)
 
-    # 1. Baseline: no KV cache (recompute Q, K, V for full history at every step).
     seq_no_cache = prompt.copy()
     last_no_cache: np.ndarray | None = None
     t0 = time.perf_counter()
@@ -52,7 +46,6 @@ def benchmark_kv_cache(
         last_no_cache = out[-1]
     no_cache_ms = (time.perf_counter() - t0) * 1000
 
-    # 2. Cached: prefill prompt once, then append 1 K/V row per decode step.
     t1 = time.perf_counter()
     _ = prompt @ w_q
     k_cache = prompt @ w_k

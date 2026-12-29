@@ -1,7 +1,11 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
-name = "ai-engineering-enterprise-portfolio"
+name = "ai-engineering-portfolio"
 version = "0.1.0"
-description = "Enterprise-grade AI Engineering portfolio covering 20 core production concepts across 4 cohesive projects."
+description = "Incident copilot building blocks: retrieval, tool-using agents and an LLM gateway."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,52 +20,61 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "mypy>=1.11.0",
+    "pre-commit>=3.8.0",
     "pytest>=8.2.0",
     "ruff>=0.6.0",
 ]
-rag = [
-    "faiss-cpu>=1.8.0",
-    "tiktoken>=0.7.0",
-    "sentence-transformers>=3.0.0",
-    "qdrant-client>=1.11.0",
-]
-ml = [
-    "torch>=2.3.0",
-    "transformers>=4.44.0",
-    "peft>=0.12.0",
-    "accelerate>=0.33.0",
-    "bitsandbytes>=0.43.0; sys_platform == 'linux'",
-]
-mcp = [
-    "mcp>=1.1.0",
-]
-otel = [
-    "opentelemetry-api>=1.26.0",
-    "opentelemetry-sdk>=1.26.0",
-    "opentelemetry-exporter-otlp>=1.26.0",
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "packages/shared/src/ai_shared",
+    "01-enterprise-knowledge-rag/src/enterprise_rag",
+    "labs/llm-internals/src/llm_lab",
+    "03-mcp-multiagent-ops/src/mcp_ops",
+    "04-ai-gateway-guardrails-llmops/src/ai_gateway",
 ]
 
 [tool.pytest.ini_options]
 testpaths = [
     "tests",
     "01-enterprise-knowledge-rag/tests",
-    "02-llm-core-and-inference-lab/tests",
+    "labs/llm-internals/tests",
     "03-mcp-multiagent-ops/tests",
     "04-ai-gateway-guardrails-llmops/tests",
 ]
-pythonpath = [
+addopts = "-v --tb=short"
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = [
     "packages/shared/src",
     "01-enterprise-knowledge-rag/src",
-    "02-llm-core-and-inference-lab/src",
+    "labs/llm-internals/src",
     "03-mcp-multiagent-ops/src",
     "04-ai-gateway-guardrails-llmops/src",
+    "scripts",
 ]
-addopts = "-v --tb=short"
+
+[[tool.mypy.overrides]]
+module = ["rank_bm25"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "SIM", "N", "PL", "RUF", "ERA", "PTH", "ASYNC"]
 ignore = ["E501"]
+
+[tool.ruff.lint.pylint]
+allow-magic-value-types = []
+max-args = 8
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["PLR2004"]
+"tests/**" = ["PLR2004"]
+"03-mcp-multiagent-ops/src/mcp_ops/mcp_server.py" = ["PLR2004"]
+"03-mcp-multiagent-ops/src/mcp_ops/multi_agent.py" = ["PLR2004"]

@@ -1,8 +1,3 @@
-# Reusable production Dockerfile for the FastAPI services in this monorepo.
-# Build once and select the service via APP_MODULE:
-#   - enterprise_rag.api:app (Project 01 - Enterprise Knowledge RAG)
-#   - ai_gateway.api:app     (Project 04 - AI Gateway & Guardrails)
-
 FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -15,21 +10,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install uv for fast, deterministic dependency resolution
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-# Install runtime dependencies first for better Docker layer caching
-COPY pyproject.toml ./
-RUN uv sync --no-dev --no-install-project
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-# Copy source packages
 COPY packages/ ./packages/
 COPY 01-enterprise-knowledge-rag/src/ ./01-enterprise-knowledge-rag/src/
 COPY 01-enterprise-knowledge-rag/data/ ./01-enterprise-knowledge-rag/data/
 COPY 03-mcp-multiagent-ops/src/ ./03-mcp-multiagent-ops/src/
 COPY 04-ai-gateway-guardrails-llmops/src/ ./04-ai-gateway-guardrails-llmops/src/
 
-# Run as non-root user
 RUN useradd --create-home --shell /bin/sh appuser && chown -R appuser:appuser /app
 USER appuser
 
