@@ -180,7 +180,7 @@ In `.env`, set `LLM_API_KEY` (an [OpenRouter key](https://openrouter.ai/keys), o
 docker compose up --build -d
 ```
 
-The first start downloads the corpus and the models and embeds 356 documents on CPU, which takes several minutes. `docker compose logs -f index` shows the progress. Later starts only process changed documents.
+The first start downloads the corpus and the models and embeds 356 documents on CPU, which took about seven minutes on a laptop. `docker compose logs -f index` shows the progress. Later starts only process changed documents.
 
 Open http://localhost:8000 and paste your `API_KEY`. If a port is taken, set `API_PORT` or `DB_PORT`.
 
