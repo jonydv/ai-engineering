@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from threading import Lock
 from typing import Any, LiteralString
 
 import psycopg
@@ -65,6 +66,7 @@ class UnknownDeployError(LookupError):
 class EnvironmentStore:
     def __init__(self, url: str, schema: str = DEFAULT_SCHEMA) -> None:
         self._names = {"schema": sql.Identifier(schema), "role": sql.Identifier(READER_ROLE)}
+        self._lock = Lock()
         self._writer = psycopg.connect(url, autocommit=True, row_factory=dict_row)
         for statement in _SCHEMA_STATEMENTS:
             self._writer.execute(self._query(statement))
@@ -79,7 +81,7 @@ class EnvironmentStore:
         self._writer.close()
 
     def load(self, incident: Incident) -> None:
-        with self._writer.transaction(), self._writer.cursor() as cursor:
+        with self._lock, self._writer.transaction(), self._writer.cursor() as cursor:
             for table in _DATA_TABLES:
                 statement = sql.SQL("DELETE FROM {}.{} WHERE incident_id = %s")
                 cursor.execute(

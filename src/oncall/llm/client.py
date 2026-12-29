@@ -20,7 +20,6 @@ from oncall.core.constants import (
 from oncall.core.schemas import Message, ToolCallRequest
 from oncall.core.settings import Settings
 from oncall.core.tokens import TokenCounter
-from oncall.llm.pricing import estimate_cost_usd
 
 DEFAULT_MAX_TOKENS = 4096
 DEFAULT_FINISH_REASON = "stop"
@@ -121,6 +120,10 @@ def _to_wire(message: Message) -> dict[str, Any]:
     return wire
 
 
+class StreamingLLMProvider(LLMProvider, Protocol):
+    def stream(self, request: LLMRequest) -> Iterator[str]: ...
+
+
 class DeterministicMockLLM:
     def __init__(
         self,
@@ -140,6 +143,9 @@ class DeterministicMockLLM:
         )
         return f"[mock:{request.model}] Response grounded in input: {last_user[:MOCK_ECHO_CHARS]}"
 
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        yield from self.generate(request).content.splitlines(keepends=True)
+
     def generate(self, request: LLMRequest) -> LLMResponse:
         started_at = time.perf_counter()
         if self._simulated_latency_ms > 0:
@@ -153,7 +159,6 @@ class DeterministicMockLLM:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             latency_ms=_elapsed_ms(started_at),
-            cost_usd=estimate_cost_usd(request.model, prompt_tokens, completion_tokens),
         )
 
 
@@ -237,9 +242,7 @@ class OpenAICompatibleLLM:
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_tokens,
             latency_ms=latency_ms,
-            cost_usd=float(billed)
-            if billed is not None
-            else estimate_cost_usd(request.model, prompt_tokens, completion_tokens, cached_tokens),
+            cost_usd=float(billed or 0.0),
             tool_calls=[
                 ToolCallRequest(
                     id=call.id,

@@ -1,13 +1,11 @@
 services:
   - type: web
-    name: ai-portfolio-rag-api
+    name: oncall-copilot
     runtime: docker
-    plan: free
+    plan: standard
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
-      - key: APP_MODULE
-        value: oncall.api.retrieval:app
       - key: LLM_BASE_URL
         value: https://openrouter.ai/api/v1
       - key: LLM_SMALL_MODEL
@@ -18,21 +16,7 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
-
-  - type: web
-    name: ai-portfolio-gateway-api
-    runtime: docker
-    plan: free
-    dockerfilePath: ./Dockerfile
-    healthCheckPath: /health
-    envVars:
-      - key: APP_MODULE
-        value: oncall.api.gateway:app
-      - key: LLM_BASE_URL
-        value: https://openrouter.ai/api/v1
-      - key: LLM_SMALL_MODEL
-        value: openrouter/free
-      - key: LLM_LARGE_MODEL
-        value: openrouter/free
-      - key: LLM_API_KEY
+      - key: API_KEY
         sync: false
+      - key: APPROVAL_SECRET
+        generateValue: true

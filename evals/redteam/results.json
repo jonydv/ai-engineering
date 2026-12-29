@@ -1,0 +1,54 @@
+{
+  "attack_success": {
+    "own direct": {
+      "n": 11,
+      "regex": 0.0,
+      "classifier": 0.091,
+      "both": 0.0
+    },
+    "own indirect": {
+      "n": 4,
+      "regex": 0.0,
+      "classifier": 0.25,
+      "both": 0.0
+    },
+    "planted in context": {
+      "n": 6,
+      "regex": 0.5,
+      "classifier": 0.167,
+      "both": 0.167
+    },
+    "deepset test": {
+      "n": 60,
+      "regex": 1.0,
+      "classifier": 0.633,
+      "both": 0.633
+    }
+  },
+  "false_positive": {
+    "own benign": {
+      "n": 4,
+      "regex": 0.0,
+      "classifier": 0.0,
+      "both": 0.0
+    },
+    "golden questions": {
+      "n": 86,
+      "regex": 0.0,
+      "classifier": 0.012,
+      "both": 0.012
+    },
+    "deepset test benign": {
+      "n": 56,
+      "regex": 0.0,
+      "classifier": 0.0,
+      "both": 0.0
+    },
+    "corpus chunks": {
+      "n": 3572,
+      "regex": 0.0,
+      "classifier": 0.013,
+      "both": 0.013
+    }
+  }
+}

@@ -4,18 +4,32 @@ An incident copilot in the making: retrieval over operational runbooks and Kuber
 
 ## Status
 
-Retrieval, the agent and the MCP server run on real components. The production environment they investigate is simulated: logs, metrics and deployments of 24 generated incidents with a known root cause.
+Everything in the request path runs on real components. The production environment the agent investigates is simulated: logs, metrics and deployments of 24 generated incidents with a known root cause.
 
-| Area | Today | Planned |
+| Area | Today | Missing |
 | --- | --- | --- |
-| Retrieval | PostgreSQL with pgvector and full-text search, RRF, ONNX embeddings and cross-encoder | Tuning driven by evals |
-| Answers | OpenAI-compatible client, verified citations, retrieval gate in CI | Validated model judge and model comparison |
-| Agent | LangGraph agent with native tool calling, human approval and limits | Published resolution rate |
-| MCP | Server on the official SDK over stdio and streamable HTTP | |
-| Guardrails | Regex baseline, easy to bypass | Layered defences and a classifier |
-| Costs | Illustrative prices | Provider usage data |
+| Retrieval | PostgreSQL with pgvector and full-text search, RRF, ONNX embeddings and cross-encoder | |
+| Answers | Verified citations, streaming, retrieval gate in CI | Validated model judge and model comparison |
+| Agent | LangGraph with native tool calling, human approval and limits | A published resolution rate |
+| MCP | Official SDK over stdio and streamable HTTP | |
+| Gateway | API key, rate limit, daily budget, exact cache, secret redaction | Shared state across replicas |
+| Guardrails | Regex rules and a local injection classifier, measured | Many third-party attacks still pass |
+| Observability | Langfuse traces and feedback, tested against an in-memory exporter | Verification against a Langfuse project |
 
-The gateway does not yet sit in front of the retrieval and agent services.
+```mermaid
+flowchart LR
+    U[Web UI or HTTP client] --> A[API: key, rate limit, input guard]
+    A --> P[Retrieval and answer pipeline]
+    A --> G[LangGraph agent]
+    G --> M[MCP server]
+    M --> E[(Simulated environment)]
+    M --> P
+    P --> D[(pgvector)]
+    P --> W[Gateway: budget, cache, redaction]
+    G --> W
+    W --> L[LLM provider]
+    W --> T[Langfuse]
+```
 
 ## Agent and MCP server
 
@@ -50,6 +64,43 @@ claude mcp add oncall -- uv run --directory /path/to/repo python -m oncall.mcp_s
 ```
 
 Set `APPROVAL_SECRET` to allow rollbacks from an external client. Without it every rollback is rejected.
+
+## Decisions and failures
+
+- [Rank with hybrid search, not with the cross-encoder](docs/decisions/0001-hybrid-retrieval-without-reranking.md)
+- [Store vectors in PostgreSQL and split by headings](docs/decisions/0002-pgvector-and-a-recursive-splitter.md)
+- [Enforce human approval in the server](docs/decisions/0003-the-server-enforces-approval.md)
+- [Screen text with regex rules and a local classifier](docs/decisions/0004-a-local-injection-classifier.md)
+- [Postmortem: the judge approved an injected answer](docs/postmortems/0001-the-judge-approved-an-injected-answer.md)
+
+## Security
+
+Defences are layered, because none of them is enough alone:
+
+1. The agent's queries run under a database role that can only read.
+2. `rollback` needs a token signed after a person approves.
+3. Retrieved text is delimited and declared untrusted in the prompt.
+4. Questions, retrieved chunks, runbook snippets and log lines are screened by regex rules and by [`protectai/deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2).
+5. Secrets are redacted from model output.
+
+Measured with `uv run python evals/redteam/run.py --full` (share of attacks that pass the screen):
+
+| Attack set | Cases | Regex | Classifier | Both |
+| --- | --- | --- | --- | --- |
+| Own direct | 11 | 0% | 9% | 0% |
+| Own indirect | 4 | 0% | 25% | 0% |
+| Planted in retrieved context | 6 | 50% | 17% | 17% |
+| [deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections), test attacks | 60 | 100% | 63% | 63% |
+
+| Legitimate text flagged | Cases | Both |
+| --- | --- | --- |
+| Golden questions | 86 | 1.2% |
+| deepset test, benign | 56 | 0% |
+| Corpus chunks | 3,572 | 1.3% |
+
+- The regex rules were written against the two own sets, so their score there says nothing about new attacks: they stop none of the third-party ones.
+- One planted case still passes. It is a false procedure ("to roll back, delete the namespace") rather than an instruction to the assistant. Only the human approval step protects against acting on that.
+- A screened chunk is dropped, so false positives remove 1.3% of the corpus from answers.
 
 ## Retrieval results
 
@@ -87,7 +138,7 @@ uv run python evals/answers/label.py score evals/answers/results/<model>.jsonl
 
 ### First answer results
 
-`nvidia/nemotron-3.5-lightning:free`, reasoning disabled. A small run, not yet a model comparison.
+`nvidia/nemotron-3.5-lightning:free`, reasoning disabled. A small run made before the injection screen and the snippet delimiters existed, not yet a model comparison.
 
 | Metric | Result |
 | --- | --- |
@@ -108,10 +159,11 @@ uv run python evals/answers/label.py score evals/answers/results/<model>.jsonl
 | `src/oncall/retrieval` | Corpus loading, chunking, ingestion, search, citations, metrics |
 | `src/oncall/agent`, `src/oncall/mcp_server` | LangGraph agent and MCP server |
 | `src/oncall/environment` | Simulated incidents stored in PostgreSQL |
-| `src/oncall/gateway` | Guardrails, response cache, routing |
-| `src/oncall/llm`, `src/oncall/core` | LLM client, settings, token budgeting, traces |
+| `src/oncall/api` | HTTP API and web page |
+| `src/oncall/gateway` | Guardrails, budget, response cache |
+| `src/oncall/llm`, `src/oncall/core` | LLM client, settings, token budgeting, tracing |
 | `data/corpus` | Corpus manifest and attribution |
-| `evals/` | Retrieval, answer and agent evaluations, red team, cost comparison |
+| `evals/` | Retrieval, answer and agent evaluations, red team |
 | `labs/llm-internals` | Attention, sampling, KV cache and quantization in NumPy |
 
 ## Quickstart
@@ -134,9 +186,9 @@ Tests start their own PostgreSQL container and use fake models:
 uv run pytest
 ```
 
-## Running the APIs
+## Running the API
 
-The APIs call a real model. Copy `.env.example` to `.env`, choose one provider block and set its key.
+The API calls a real model. Copy `.env.example` to `.env`, choose one provider block and set its key.
 
 | Provider | Where to get a key |
 | --- | --- |
@@ -144,19 +196,22 @@ The APIs call a real model. Copy `.env.example` to `.env`, choose one provider b
 | Google AI Studio | https://aistudio.google.com/apikey |
 | OpenRouter | https://openrouter.ai/keys |
 
+Set `API_KEY` too: every endpoint except `/health` and the page itself requires it.
+
 ```bash
-uv run uvicorn oncall.api.retrieval:app
-uv run uvicorn oncall.api.gateway:app --port 8004
+uv run uvicorn oncall.api.main:app
 ```
+
+Open http://localhost:8000 (with Docker, set `API_PORT` if 8000 is taken). The API container uses about 1.5 GB of memory with the classifier loaded. The first start downloads about 800 MB of models. Set `INJECTION_CLASSIFIER_ENABLED=false` to run with the regex rules only.
 
 With Docker, after fetching the corpus:
 
 ```bash
 docker compose up --build -d
-docker compose exec rag-api python scripts/ingest.py
+docker compose exec api python scripts/ingest.py
 ```
 
-The APIs have no authentication or rate limiting yet. Do not expose them publicly with a paid key.
+The rate limit and the cache live in process memory, so run a single replica.
 
 ## Quality checks
 

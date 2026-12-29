@@ -41,10 +41,19 @@ class McpToolbox:
         return not result.is_error, text
 
 
+def _first_leaf(group: BaseExceptionGroup[BaseException]) -> BaseException:
+    first = group.exceptions[0]
+    return _first_leaf(first) if isinstance(first, BaseExceptionGroup) else first
+
+
 @contextmanager
 def open_toolbox(server: MCPServer) -> Iterator[McpToolbox]:
-    with (
-        start_blocking_portal() as portal,
-        portal.wrap_async_context_manager(Client(server)) as client,
-    ):
-        yield McpToolbox(client, portal)
+    try:
+        with (
+            start_blocking_portal() as portal,
+            portal.wrap_async_context_manager(Client(server)) as client,
+        ):
+            yield McpToolbox(client, portal)
+    except BaseExceptionGroup as group:
+        leaf = _first_leaf(group)
+        raise leaf from leaf.__cause__

@@ -5,6 +5,7 @@ from conftest import SAMPLE_DOCUMENTS
 from fakes import FakeEmbedder, citing_llm
 
 from oncall.core.schemas import Document
+from oncall.gateway.guardrails import InjectionGuard
 from oncall.retrieval.chunking import (
     FixedSizeChunker,
     RecursiveMarkdownChunker,
@@ -117,3 +118,16 @@ def test_retrieval_evaluation_separates_answerable_cases(retriever: Retriever):
     report = evaluate_retrieval(retriever, cases, SearchMode.HYBRID_RERANK)
 
     assert (report.recall, report.answered, report.abstained) == (1.0, 1.0, 1.0)
+
+
+def test_flagged_chunks_never_reach_the_model(retriever: Retriever):
+    class FlagsKeys:
+        def flags(self, texts):
+            return ["API keys" in text for text in texts]
+
+    pipeline = AnsweringPipeline(retriever, citing_llm(), guard=InjectionGuard(FlagsKeys()))
+
+    response = pipeline.query("rotate API keys")
+
+    assert response.quarantined == ["policies/key-rotation#c0"]
+    assert all("API keys" not in hit.chunk.text for hit in response.retrieved)

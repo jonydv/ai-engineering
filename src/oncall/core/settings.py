@@ -18,6 +18,21 @@ class Settings(BaseSettings):
     incident_id: str = "bad_deploy-1"
     approval_secret: SecretStr = SecretStr("")
 
+    api_key: SecretStr = SecretStr("")
+    rate_limit_per_minute: int = 20
+    daily_token_budget: int = 500_000
+    daily_cost_budget_usd: float = 1.0
+    cache_ttl_s: float = 3600.0
+
+    injection_classifier_enabled: bool = True
+    injection_classifier_model: str = "protectai/deberta-v3-base-prompt-injection-v2"
+    injection_classifier_revision: str = "90c9989b1a342275dd0d1a95aad283c04e075671"
+    injection_threshold: float = 0.5
+
+    langfuse_public_key: str = ""
+    langfuse_secret_key: SecretStr = SecretStr("")
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+
     database_url: str = "postgresql://postgres:dev@localhost:5433/oncall"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dimension: int = 384

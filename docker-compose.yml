@@ -14,37 +14,22 @@ services:
       timeout: 3s
       retries: 10
 
-  rag-api:
+  api:
     build:
       context: .
       dockerfile: Dockerfile
     env_file:
       - .env
     environment:
-      APP_MODULE: "oncall.api.retrieval:app"
-      PORT: "8001"
       DATABASE_URL: "postgresql://postgres:dev@db:5432/oncall"
     ports:
-      - "8001:8001"
+      - "${API_PORT:-8000}:8000"
     volumes:
       - ./data/corpus:/app/data/corpus:ro
       - model_cache:/app/.cache
     depends_on:
       db:
         condition: service_healthy
-    restart: unless-stopped
-
-  gateway-api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    env_file:
-      - .env
-    environment:
-      APP_MODULE: "oncall.api.gateway:app"
-      PORT: "8004"
-    ports:
-      - "8004:8004"
     restart: unless-stopped
 
 volumes:

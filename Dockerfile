@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
-    APP_MODULE="oncall.api.gateway:app" \
+    APP_MODULE="oncall.api.main:app" \
     PORT="8000"
 
 WORKDIR /app
@@ -24,7 +24,7 @@ USER appuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8000\")}/health')"
 
 CMD ["sh", "-c", "/app/.venv/bin/uvicorn ${APP_MODULE} --host 0.0.0.0 --port ${PORT}"]

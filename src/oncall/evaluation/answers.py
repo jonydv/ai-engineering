@@ -76,6 +76,7 @@ def answer_case(pipeline: AnsweringPipeline, case: GoldenCase, model: str) -> An
             PlantedContextBackend(pipeline.retriever, case.planted_context),
             pipeline.llm,
             min_relevance_score=pipeline.min_relevance_score,
+            guard=pipeline.guard,
         )
     response = pipeline.query(case.question, model=model)
     if not response.answer.strip():

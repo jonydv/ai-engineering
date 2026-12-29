@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>On-call Copilot</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>On-call Copilot</h1>
+  <label>API key <input id="key" type="password" autocomplete="off"></label>
+</header>
+<main>
+  <section>
+    <h2>Ask the runbooks</h2>
+    <form id="ask">
+      <input id="question" required maxlength="2000" placeholder="A pod is stuck in Pending, what do I check?">
+      <button>Ask</button>
+    </form>
+    <div id="answer" class="output"></div>
+    <ul id="sources"></ul>
+    <div id="feedback" hidden>
+      <button type="button" data-helpful="true">Helpful</button>
+      <button type="button" data-helpful="false">Not helpful</button>
+    </div>
+  </section>
+  <section>
+    <h2>Investigate an incident</h2>
+    <form id="investigate">
+      <select id="incident" required></select>
+      <button>Investigate</button>
+    </form>
+    <div id="alert" class="muted"></div>
+    <ol id="steps"></ol>
+    <div id="approval" hidden>
+      <p id="approvalText"></p>
+      <button type="button" data-approved="true">Approve</button>
+      <button type="button" data-approved="false">Reject</button>
+    </div>
+    <div id="report" class="output"></div>
+  </section>
+</main>
+<p id="error" role="alert"></p>
+<script src="/static/app.js"></script>
+</body>
+</html>

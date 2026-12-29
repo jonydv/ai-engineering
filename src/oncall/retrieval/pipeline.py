@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from oncall.core.constants import ModelAlias, Role, SpanKind
+from oncall.core.constants import ModelAlias, Role
 from oncall.core.schemas import Citation, Message, ScoredChunk
-from oncall.core.telemetry import TraceContext
 from oncall.core.tokens import ContextBudget, ContextBudgetManager, TokenCounter
-from oncall.llm.client import LLMProvider, LLMRequest, LLMResponse
+from oncall.core.tracing import NullTracer, SpanKind, Tracer
+from oncall.gateway.guardrails import InjectionGuard
+from oncall.llm.client import LLMProvider, LLMRequest
 from oncall.retrieval.constants import DEFAULT_TOP_K, MIN_RELEVANCE_SCORE, SearchMode
 from oncall.retrieval.prompts import ABSTENTION_ANSWER, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 
 CITATION_QUOTE_CHARS = 160
+_DELIMITER_RE = re.compile(r"</?\s*snippets\s*>", re.IGNORECASE)
 _CITATION_RE = re.compile(r"\[([^\[\]\s]+#c\d+)\]")
 
 
@@ -38,6 +40,16 @@ class RAGResponse(BaseModel):
     dropped_docs: int = 0
     model: str = ""
     latency_ms: float = 0.0
+    quarantined: list[str] = Field(default_factory=list)
+    trace_id: str = ""
+
+
+class PreparedQuery(BaseModel):
+    request: LLMRequest | None
+    hits: list[ScoredChunk]
+    quarantined: list[str]
+    context_tokens: int = 0
+    dropped_docs: int = 0
 
 
 def verify_citations(answer: str, hits: Sequence[ScoredChunk]) -> tuple[list[Citation], list[str]]:
@@ -64,33 +76,34 @@ class AnsweringPipeline:
         *,
         context_budget: ContextBudget | None = None,
         min_relevance_score: float = MIN_RELEVANCE_SCORE,
+        guard: InjectionGuard | None = None,
+        tracer: Tracer | None = None,
     ) -> None:
         self.retriever = retriever
         self.llm = llm
         self.budget_manager = ContextBudgetManager(budget=context_budget, counter=TokenCounter())
         self.min_relevance_score = min_relevance_score
+        self.guard = guard
+        self.tracer = tracer or NullTracer()
 
-    def _retrieve(
-        self, question: str, top_k: int, search_mode: str, trace: TraceContext | None
-    ) -> list[ScoredChunk]:
-        if trace is None:
-            return self.retriever.search(question, top_k=top_k, mode=search_mode)
-        with trace.span("retrieve", kind=SpanKind.RETRIEVER, mode=search_mode, top_k=top_k) as span:
+    def _retrieve(self, question: str, top_k: int, search_mode: str) -> list[ScoredChunk]:
+        with self.tracer.span(
+            "retrieve", SpanKind.RETRIEVER, input=question, metadata={"mode": str(search_mode)}
+        ) as span:
             hits = self.retriever.search(question, top_k=top_k, mode=search_mode)
-            span.attributes["hits"] = len(hits)
+            span.update(output=[hit.chunk.id for hit in hits])
         return hits
 
-    def _generate(self, request: LLMRequest, trace: TraceContext | None) -> LLMResponse:
-        if trace is None:
-            return self.llm.generate(request)
-        with trace.span("llm_generate", kind=SpanKind.LLM, model=request.model) as span:
-            response = self.llm.generate(request)
-            span.prompt_tokens = response.prompt_tokens
-            span.completion_tokens = response.completion_tokens
-            span.cost_usd = response.cost_usd
-        return response
+    def _screen(self, hits: list[ScoredChunk]) -> tuple[list[ScoredChunk], list[str]]:
+        if self.guard is None or not hits:
+            return hits, []
+        with self.tracer.span("guardrail_context", SpanKind.GUARDRAIL) as span:
+            flags = self.guard.flags([hit.chunk.text for hit in hits])
+            quarantined = [hit.chunk.id for hit, bad in zip(hits, flags, strict=True) if bad]
+            span.update(output=quarantined)
+        return [hit for hit, bad in zip(hits, flags, strict=True) if not bad], quarantined
 
-    def query(
+    def prepare(
         self,
         question: str,
         *,
@@ -98,19 +111,18 @@ class AnsweringPipeline:
         search_mode: str = SearchMode.HYBRID,
         history: Sequence[Message] = (),
         model: str = ModelAlias.SMALL,
-        trace: TraceContext | None = None,
-    ) -> RAGResponse:
-        hits = self._retrieve(question, top_k, search_mode, trace)
+    ) -> PreparedQuery:
+        hits, quarantined = self._screen(self._retrieve(question, top_k, search_mode))
         if self.retriever.confidence(question, hits) < self.min_relevance_score:
-            return RAGResponse(
-                question=question, answer=ABSTENTION_ANSWER, retrieved=hits, abstained=True
-            )
+            return PreparedQuery(request=None, hits=hits, quarantined=quarantined)
 
         packing = self.budget_manager.pack(
             system_prompt=SYSTEM_PROMPT,
             user_question=question,
             history=history,
-            retrieved_docs=[f"[{hit.chunk.id}] {hit.chunk.text}" for hit in hits],
+            retrieved_docs=[
+                f"[{hit.chunk.id}] {_DELIMITER_RE.sub('', hit.chunk.text)}" for hit in hits
+            ],
         )
         user_prompt = USER_PROMPT_TEMPLATE.format(
             context="\n".join(packing.kept_docs), question=question
@@ -123,20 +135,68 @@ class AnsweringPipeline:
                 Message(role=Role.USER, content=user_prompt),
             ],
         )
-        response = self._generate(request, trace)
-        used_hits = hits[: len(packing.kept_docs)]
-        citations, invalid = verify_citations(response.content, used_hits)
-        return RAGResponse(
-            question=question,
-            answer=response.content,
-            citations=citations,
-            invalid_citations=invalid,
-            retrieved=used_hits,
+        return PreparedQuery(
+            request=request,
+            hits=hits[: len(packing.kept_docs)],
+            quarantined=quarantined,
             context_tokens=packing.context_tokens,
-            prompt_tokens=response.prompt_tokens,
-            completion_tokens=response.completion_tokens,
-            cost_usd=response.cost_usd,
             dropped_docs=packing.dropped_doc_count,
-            model=response.model,
-            latency_ms=response.latency_ms,
         )
+
+    def query(
+        self,
+        question: str,
+        *,
+        top_k: int = DEFAULT_TOP_K,
+        search_mode: str = SearchMode.HYBRID,
+        history: Sequence[Message] = (),
+        model: str = ModelAlias.SMALL,
+    ) -> RAGResponse:
+        with self.tracer.span("answer_question", SpanKind.REQUEST, input=question) as span:
+            prepared = self.prepare(
+                question,
+                top_k=top_k,
+                search_mode=search_mode,
+                history=history,
+                model=model,
+            )
+            if prepared.request is None:
+                span.update(output=ABSTENTION_ANSWER)
+                return RAGResponse(
+                    question=question,
+                    answer=ABSTENTION_ANSWER,
+                    retrieved=prepared.hits,
+                    quarantined=prepared.quarantined,
+                    abstained=True,
+                    trace_id=span.trace_id,
+                )
+            response = self.llm.generate(prepared.request)
+            citations, invalid = verify_citations(response.content, prepared.hits)
+            span.update(output=response.content)
+            return RAGResponse(
+                question=question,
+                answer=response.content,
+                citations=citations,
+                invalid_citations=invalid,
+                retrieved=prepared.hits,
+                quarantined=prepared.quarantined,
+                context_tokens=prepared.context_tokens,
+                prompt_tokens=response.prompt_tokens,
+                completion_tokens=response.completion_tokens,
+                cost_usd=response.cost_usd,
+                dropped_docs=prepared.dropped_docs,
+                model=response.model,
+                latency_ms=response.latency_ms,
+                trace_id=span.trace_id,
+            )
+
+
+def stream_answer(
+    prepared: PreparedQuery,
+    stream: Callable[[LLMRequest, str], Iterator[str]],
+    trace_id: str,
+) -> Iterator[str]:
+    if prepared.request is None:
+        yield ABSTENTION_ANSWER
+        return
+    yield from stream(prepared.request, trace_id)

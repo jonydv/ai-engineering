@@ -10,6 +10,8 @@ from pydantic import BaseModel
 from oncall.core.schemas import ScoredChunk
 from oncall.environment.models import Deploy, LogEntry, MetricName, MetricPoint, Rollback
 from oncall.environment.store import EnvironmentStore, UnknownDeployError
+from oncall.gateway.constants import QUARANTINE_NOTICE
+from oncall.gateway.guardrails import InjectionGuard
 from oncall.mcp_server.approval import ApprovalSigner
 from oncall.mcp_server.constants import (
     DEFAULT_LOG_ENTRIES,
@@ -52,19 +54,26 @@ def build_server(
     incident_id: str,
     search: RunbookSearch,
     signer: ApprovalSigner,
+    guard: InjectionGuard | None = None,
 ) -> MCPServer:
     server = MCPServer(SERVER_NAME, log_level=LOG_LEVEL)
 
+    def screen(texts: list[str]) -> list[str]:
+        if guard is None or not texts:
+            return texts
+        return [
+            QUARANTINE_NOTICE if bad else text
+            for text, bad in zip(texts, guard.flags(texts), strict=True)
+        ]
+
     @server.tool(description=TOOL_DESCRIPTIONS[ToolName.SEARCH_RUNBOOKS])
     def search_runbooks(query: str) -> RunbookResults:
+        hits = search(query, RUNBOOK_RESULTS)
+        texts = screen([hit.chunk.text for hit in hits])
         return RunbookResults(
             snippets=[
-                Snippet(
-                    id=hit.chunk.id,
-                    title=str(hit.chunk.metadata.get("title", "")),
-                    text=hit.chunk.text,
-                )
-                for hit in search(query, RUNBOOK_RESULTS)
+                Snippet(id=hit.chunk.id, title=str(hit.chunk.metadata.get("title", "")), text=text)
+                for hit, text in zip(hits, texts, strict=True)
             ]
         )
 
@@ -75,7 +84,14 @@ def build_server(
         limit: int = DEFAULT_LOG_ENTRIES,
     ) -> LogResults:
         bounded = max(1, min(limit, MAX_LOG_ENTRIES))
-        return LogResults(entries=environment.logs(incident_id, service, contains, bounded))
+        entries = environment.logs(incident_id, service, contains, bounded)
+        messages = screen([entry.message for entry in entries])
+        return LogResults(
+            entries=[
+                entry.model_copy(update={"message": message})
+                for entry, message in zip(entries, messages, strict=True)
+            ]
+        )
 
     @server.tool(description=TOOL_DESCRIPTIONS[ToolName.QUERY_METRICS])
     def query_metrics(service: str, metric: MetricName) -> MetricResults:

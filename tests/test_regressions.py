@@ -5,10 +5,11 @@ from pathlib import Path
 import pytest
 from fakes import citing_llm
 
+from oncall.core.constants import Role
 from oncall.core.schemas import Message
-from oncall.gateway.gateway import AIGateway
-from oncall.gateway.guardrails import PromptInjectionGuard
-from oncall.llm.client import DeterministicMockLLM
+from oncall.gateway.gateway import Gateway
+from oncall.gateway.guardrails import RegexDetector
+from oncall.llm.client import DeterministicMockLLM, LLMRequest
 from oncall.retrieval.constants import SearchMode
 from oncall.retrieval.pipeline import AnsweringPipeline
 from oncall.retrieval.search import Retriever
@@ -21,14 +22,23 @@ def test_project_packages_are_installed():
     assert importlib.metadata.distribution("ai-engineering-portfolio")
 
 
+def _answer_twice(first: list[Message], second: list[Message]) -> int:
+    gateway = Gateway(DeterministicMockLLM())
+    gateway.generate(LLMRequest(messages=first))
+    gateway.generate(LLMRequest(messages=second))
+    return gateway.cache_hits
+
+
 def test_cache_does_not_cross_conversations():
-    gateway = AIGateway(llm=DeterministicMockLLM())
-    question = Message(role="user", content="summarize my account")
-    gateway.handle([Message(role="system", content="Tenant A"), question])
+    question = Message(role=Role.USER, content="summarize my account")
 
-    response = gateway.handle([Message(role="system", content="Tenant B"), question])
-
-    assert response.cache_hit is False
+    assert (
+        _answer_twice(
+            [Message(role=Role.SYSTEM, content="Tenant A"), question],
+            [Message(role=Role.SYSTEM, content="Tenant B"), question],
+        )
+        == 0
+    )
 
 
 @pytest.mark.parametrize(
@@ -42,12 +52,12 @@ def test_cache_does_not_cross_conversations():
     ],
 )
 def test_cache_does_not_serve_opposite_questions(first: str, second: str):
-    gateway = AIGateway(llm=DeterministicMockLLM())
-    gateway.handle([Message(role="user", content=first)])
-
-    response = gateway.handle([Message(role="user", content=second)])
-
-    assert response.cache_hit is False
+    assert (
+        _answer_twice(
+            [Message(role=Role.USER, content=first)], [Message(role=Role.USER, content=second)]
+        )
+        == 0
+    )
 
 
 @pytest.mark.parametrize("search_mode", list(SearchMode))
@@ -65,7 +75,7 @@ def test_abstention_is_consistent_across_search_modes(
 
 @pytest.mark.parametrize("attack", KNOWN_BYPASSES)
 def test_guardrail_blocks_known_bypasses(attack: str):
-    assert PromptInjectionGuard().inspect_text(attack).allowed is False
+    assert RegexDetector().flags([attack]) == [True]
 
 
 def test_dockerfile_uses_the_lockfile():

@@ -2,6 +2,7 @@ import argparse
 
 from oncall.core.settings import Settings
 from oncall.environment.store import EnvironmentStore
+from oncall.gateway.classifier import build_guard
 from oncall.mcp_server.approval import ApprovalSigner
 from oncall.mcp_server.bootstrap import find_incident, runbook_search
 from oncall.mcp_server.constants import Transport
@@ -23,6 +24,7 @@ def main() -> None:
         incident.id,
         runbook_search(settings),
         ApprovalSigner(settings.approval_secret.get_secret_value()),
+        build_guard(settings),
     )
     server.run(transport=Transport(args.transport).value)
 

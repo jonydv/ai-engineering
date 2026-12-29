@@ -15,6 +15,7 @@ from oncall.core.settings import Settings
 from oncall.evaluation.answers import AnswerRecord, EmptyAnswerError, answer_case, summarize
 from oncall.evaluation.cache import CacheMissError, CachingLLM
 from oncall.evaluation.judge import judge_answer
+from oncall.gateway.classifier import build_guard
 from oncall.llm.client import OpenAICompatibleLLM, StructuredOutputError
 from oncall.retrieval.corpus import load_corpus
 from oncall.retrieval.evaluation import CaseCategory, GoldenCase, load_golden_cases
@@ -39,6 +40,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--category", choices=list(CaseCategory))
     parser.add_argument("--no-judge", action="store_true")
+    parser.add_argument("--no-guard", action="store_true")
     parser.add_argument("--cached-only", action="store_true")
     return parser.parse_args()
 
@@ -79,7 +81,8 @@ def main() -> None:
     rubric = RUBRIC_PATH.read_text(encoding=ENCODING)
     documents = {document.id: document.content for document in load_corpus()}
     retriever = build_retriever(settings)
-    pipeline = AnsweringPipeline(retriever, llm)
+    guard = None if args.no_guard else build_guard(settings)
+    pipeline = AnsweringPipeline(retriever, llm, guard=guard)
     selected = [
         case for case in load_golden_cases(GOLDEN_PATH) if args.category in (None, case.category)
     ]

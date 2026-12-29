@@ -1,190 +1,124 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import hashlib
+from collections.abc import Callable, Iterator
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from oncall.core.constants import Role, SpanKind
-from oncall.core.schemas import Message
-from oncall.core.telemetry import TraceContext, TraceRecorder
+from oncall.core.constants import ENCODING
 from oncall.core.tokens import TokenCounter
-from oncall.gateway.constants import BLOCKED_ANSWER, NO_MODEL, REFERENCE_DATA_TEMPLATE, RouteTier
-from oncall.gateway.guardrails import PromptInjectionGuard
-from oncall.gateway.optimizer import ContextTrimmer, ModelRouter, ResponseCache, RouteDecision
-from oncall.llm.client import DeterministicMockLLM, LLMProvider, LLMRequest, LLMResponse
+from oncall.core.tracing import NullTracer, SpanKind, Tracer
+from oncall.gateway.cache import ResponseCache
+from oncall.gateway.guardrails import redact_secrets
+from oncall.gateway.ledger import InMemoryLedger, Usage, UsageLedger
+from oncall.llm.client import LLMRequest, LLMResponse, StreamingLLMProvider
+
+LINE_END = "\n"
 
 
-class GatewayResponse(BaseModel):
-    answer: str
-    model_used: str
-    route_tier: RouteTier
-    cache_hit: bool = False
-    blocked: bool = False
-    block_reason: str | None = None
-    tokens_saved_by_trim: int = 0
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    cost_usd: float = 0.0
-    latency_ms: float = 0.0
-    trace_id: str = ""
-    findings: list[str] = Field(default_factory=list)
+class BudgetExceededError(RuntimeError):
+    pass
+
+
+class Budget(BaseModel):
+    daily_tokens: int = 500_000
+    daily_cost_usd: float = 1.0
 
 
 class GatewayMetrics(BaseModel):
-    total_requests: int
-    total_blocked: int
-    cache_hit_rate: float
-    total_cost_usd: float
-    recorded_spans: int
+    cache_hits: int
+    cache_misses: int
+    today: Usage
 
 
-class AIGateway:
+class Gateway:
     def __init__(
         self,
-        llm: LLMProvider | None = None,
+        llm: StreamingLLMProvider,
         *,
-        tracer: TraceRecorder | None = None,
+        ledger: UsageLedger | None = None,
         cache: ResponseCache | None = None,
-        router: ModelRouter | None = None,
-        trimmer: ContextTrimmer | None = None,
-        guard: PromptInjectionGuard | None = None,
+        budget: Budget | None = None,
+        tracer: Tracer | None = None,
+        resolve_model: Callable[[str], str] = str,
     ) -> None:
-        self.llm = llm or DeterministicMockLLM()
-        self.tracer = tracer or TraceRecorder()
-        self.cache = cache or ResponseCache()
-        self.router = router or ModelRouter()
-        self.trimmer = trimmer or ContextTrimmer()
-        self.guard = guard or PromptInjectionGuard()
+        self._llm = llm
+        self._ledger = ledger or InMemoryLedger()
+        self._cache = cache or ResponseCache()
+        self._budget = budget or Budget()
+        self._tracer = tracer or NullTracer()
+        self._resolve_model = resolve_model
         self._counter = TokenCounter()
-        self.total_requests = 0
-        self.total_blocked = 0
-        self.total_cost_usd = 0.0
+        self.cache_hits = 0
+        self.cache_misses = 0
 
-    def handle(
-        self,
-        messages: Sequence[Message],
-        *,
-        untrusted_context: str | None = None,
-        use_cache: bool = True,
-        use_routing: bool = True,
-        use_trimming: bool = True,
-    ) -> GatewayResponse:
-        self.total_requests += 1
-        trace = self.tracer.new_trace()
-        user_query = next((m.content for m in reversed(messages) if m.role == Role.USER), "")
+    def _check_budget(self) -> None:
+        used = self._ledger.today()
+        if used.tokens >= self._budget.daily_tokens or used.cost_usd >= self._budget.daily_cost_usd:
+            raise BudgetExceededError("The daily model budget is spent.")
 
-        with trace.span("gateway_request", kind=SpanKind.SERVER):
-            with trace.span("guardrail_input", kind=SpanKind.SECURITY):
-                input_check = self.guard.inspect_text(user_query)
-            findings: list[str] = [f.rule_id for f in input_check.findings]
-            if not input_check.allowed:
-                return self._blocked(trace, findings)
+    def _key(self, request: LLMRequest) -> str:
+        payload = self._resolve_model(request.model) + request.model_dump_json()
+        return hashlib.sha256(payload.encode(ENCODING)).hexdigest()
 
-            working = list(messages)
-            if untrusted_context:
-                working = self._attach_context(trace, working, untrusted_context, findings)
-            tokens_saved = 0
-            if use_trimming:
-                with trace.span("context_trim", kind=SpanKind.OPTIMIZER):
-                    working, tokens_saved = self.trimmer.trim(working)
-
-            decision = self._route(user_query, working, use_routing)
-            cache_key = ResponseCache.build_key(decision.model, working)
-            if use_cache:
-                cached = self._lookup(trace, cache_key)
-                if cached is not None:
-                    return cached.model_copy(
-                        update={"tokens_saved_by_trim": tokens_saved, "findings": findings}
-                    )
-
-            response = self._call_llm(trace, decision, working)
-            with trace.span("guardrail_output", kind=SpanKind.SECURITY):
-                output_check = self.guard.inspect_output(response.content)
-            findings.extend(f.rule_id for f in output_check.findings)
-            if use_cache and output_check.allowed:
-                self.cache.put(
-                    cache_key,
-                    output_check.sanitized_text,
-                    response.model,
-                    response.prompt_tokens,
-                    response.completion_tokens,
-                )
-            self.total_cost_usd += response.cost_usd
-            return GatewayResponse(
-                answer=output_check.sanitized_text,
-                model_used=response.model,
-                route_tier=decision.tier,
-                tokens_saved_by_trim=tokens_saved,
-                prompt_tokens=response.prompt_tokens,
-                completion_tokens=response.completion_tokens,
-                cost_usd=response.cost_usd,
-                latency_ms=trace.summary()["total_duration_ms"],
-                trace_id=trace.trace_id,
-                findings=findings,
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        key = self._key(request)
+        with self._tracer.span(
+            "llm",
+            SpanKind.LLM,
+            model=self._resolve_model(request.model),
+            input=[message.content for message in request.messages],
+        ) as span:
+            if cached := self._cache.get(key):
+                self.cache_hits += 1
+                span.update(output=cached.content, metadata={"cache_hit": True})
+                return cached.model_copy(update={"cost_usd": 0.0, "latency_ms": 0.0})
+            self.cache_misses += 1
+            self._check_budget()
+            response = self._llm.generate(request)
+            response = response.model_copy(update={"content": redact_secrets(response.content)})
+            self._ledger.add(response.prompt_tokens + response.completion_tokens, response.cost_usd)
+            span.update(
+                output=response.content,
+                model=response.model,
+                usage_details={
+                    "input": response.prompt_tokens,
+                    "output": response.completion_tokens,
+                },
+                cost_details={"total": response.cost_usd},
             )
-
-    def _blocked(self, trace: TraceContext, findings: list[str]) -> GatewayResponse:
-        self.total_blocked += 1
-        return GatewayResponse(
-            answer=BLOCKED_ANSWER,
-            model_used=NO_MODEL,
-            route_tier=RouteTier.BLOCKED,
-            blocked=True,
-            block_reason=", ".join(findings),
-            latency_ms=trace.summary()["total_duration_ms"],
-            trace_id=trace.trace_id,
-            findings=findings,
-        )
-
-    def _attach_context(
-        self, trace: TraceContext, messages: list[Message], context: str, findings: list[str]
-    ) -> list[Message]:
-        with trace.span("guardrail_context", kind=SpanKind.SECURITY):
-            check = self.guard.sanitize_untrusted_context(context)
-        findings.extend(f.rule_id for f in check.findings)
-        reference = Message(
-            role=Role.USER, content=REFERENCE_DATA_TEMPLATE.format(data=check.sanitized_text)
-        )
-        position = max(0, len(messages) - 1)
-        return [*messages[:position], reference, *messages[position:]]
-
-    def _route(self, query: str, messages: list[Message], use_routing: bool) -> RouteDecision:
-        if not use_routing:
-            return self.router.frontier()
-        return self.router.route(query, prompt_tokens=self._counter.count_messages(messages))
-
-    def _lookup(self, trace: TraceContext, key: str) -> GatewayResponse | None:
-        with trace.span("cache_lookup", kind=SpanKind.CACHE) as span:
-            entry = self.cache.get(key)
-            span.attributes["hit"] = entry is not None
-        if entry is None:
-            return None
-        return GatewayResponse(
-            answer=entry.response,
-            model_used=entry.model,
-            route_tier=RouteTier.CACHE,
-            cache_hit=True,
-            latency_ms=trace.summary()["total_duration_ms"],
-            trace_id=trace.trace_id,
-        )
-
-    def _call_llm(
-        self, trace: TraceContext, decision: RouteDecision, messages: list[Message]
-    ) -> LLMResponse:
-        request = LLMRequest(messages=messages, model=decision.model)
-        with trace.span("llm_call", kind=SpanKind.LLM, model=decision.model) as span:
-            response = self.llm.generate(request)
-            span.prompt_tokens = response.prompt_tokens
-            span.completion_tokens = response.completion_tokens
-            span.cost_usd = response.cost_usd
+        if response.content or response.tool_calls:
+            self._cache.put(key, response)
         return response
 
+    def stream(self, request: LLMRequest, trace_id: str = "") -> Iterator[str]:
+        self._check_budget()
+        emitted: list[str] = []
+        pending = ""
+        for delta in self._llm.stream(request):
+            pending += delta
+            complete, separator, rest = pending.rpartition(LINE_END)
+            if separator:
+                pending = rest
+                emitted.append(redact_secrets(complete + separator))
+                yield emitted[-1]
+        if pending:
+            emitted.append(redact_secrets(pending))
+            yield emitted[-1]
+        answer = "".join(emitted)
+        input_tokens = self._counter.count_messages(request.messages)
+        output_tokens = self._counter.count_text(answer)
+        self._ledger.add(input_tokens + output_tokens, 0.0)
+        parent = {"trace_context": {"trace_id": trace_id}} if trace_id else {}
+        with self._tracer.span(
+            "llm_stream", SpanKind.LLM, model=self._resolve_model(request.model), **parent
+        ) as span:
+            span.update(
+                output=answer,
+                usage_details={"input": input_tokens, "output": output_tokens},
+            )
+
     def metrics(self) -> GatewayMetrics:
-        lookups = self.cache.hits + self.cache.misses
         return GatewayMetrics(
-            total_requests=self.total_requests,
-            total_blocked=self.total_blocked,
-            cache_hit_rate=round(self.cache.hits / max(1, lookups), 4),
-            total_cost_usd=round(self.total_cost_usd, 8),
-            recorded_spans=len(self.tracer.spans),
+            cache_hits=self.cache_hits, cache_misses=self.cache_misses, today=self._ledger.today()
         )
