@@ -37,8 +37,15 @@ class Citation(BaseModel):
     score: float = 0.0
 
 
+class ToolCallRequest(BaseModel):
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class Message(BaseModel):
     role: Role
     content: str
     name: str | None = None
     tool_call_id: str | None = None
+    tool_calls: list[ToolCallRequest] = Field(default_factory=list)

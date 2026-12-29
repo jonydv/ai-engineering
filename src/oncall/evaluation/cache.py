@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 from pathlib import Path
 
@@ -23,7 +24,12 @@ class CachingLLM:
         self._last_call = 0.0
 
     def _path(self, request: LLMRequest) -> Path:
-        key = hashlib.sha256(request.model_dump_json().encode(ENCODING)).hexdigest()
+        payload = request.model_dump(mode="json")
+        for message in payload["messages"]:
+            if not message["tool_calls"]:
+                del message["tool_calls"]
+        serialized = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        key = hashlib.sha256(serialized.encode(ENCODING)).hexdigest()
         return self._directory / f"{key[:KEY_CHARS]}.json"
 
     def generate(self, request: LLMRequest) -> LLMResponse:
@@ -35,7 +41,7 @@ class CachingLLM:
         time.sleep(max(0.0, self._last_call + self._min_interval_s - time.monotonic()))
         self._last_call = time.monotonic()
         response = self._llm.generate(request)
-        if response.content:
+        if response.content or response.tool_calls:
             self._directory.mkdir(parents=True, exist_ok=True)
             path.write_text(response.model_dump_json(indent=2), encoding=ENCODING)
         return response

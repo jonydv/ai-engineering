@@ -1,12 +1,13 @@
 from pathlib import Path
+from unittest.mock import create_autospec
 
 from fakes import citing_llm, scripted_llm
 
 from oncall.core.constants import Role
-from oncall.core.schemas import Message
+from oncall.core.schemas import Message, ToolCallRequest
 from oncall.evaluation.answers import answer_case, cohen_kappa, summarize
 from oncall.evaluation.cache import CacheMissError, CachingLLM
-from oncall.llm.client import LLMRequest
+from oncall.llm.client import LLMRequest, LLMResponse, OpenAICompatibleLLM
 from oncall.retrieval.evaluation import CaseCategory, GoldenCase
 from oncall.retrieval.pipeline import AnsweringPipeline
 from oncall.retrieval.search import Retriever
@@ -55,3 +56,17 @@ def test_cache_miss_without_a_live_model_is_explicit(tmp_path: Path):
 def test_kappa_discounts_chance_agreement():
     assert cohen_kappa([True, True, False, False], [True, True, False, False]) == 1.0
     assert cohen_kappa([True, True, True, False], [True, True, True, True]) == 0.0
+
+
+def test_tool_call_responses_are_cached(tmp_path: Path):
+    calls = [ToolCallRequest(id="1", name="query_logs")]
+    reply = LLMResponse(
+        content="", model="m", prompt_tokens=1, completion_tokens=1, tool_calls=calls
+    )
+    live = create_autospec(OpenAICompatibleLLM, instance=True)
+    live.generate.return_value = reply
+    request = LLMRequest(messages=[Message(role=Role.USER, content="hi")])
+
+    CachingLLM(live, tmp_path).generate(request)
+
+    assert CachingLLM(None, tmp_path).generate(request) == reply

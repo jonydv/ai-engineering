@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     llm_large_model: str | None = None
     llm_timeout_s: float = 90.0
     llm_reasoning: bool = False
+    incident_id: str = "bad_deploy-1"
+    approval_secret: SecretStr = SecretStr("")
 
     database_url: str = "postgresql://postgres:dev@localhost:5433/oncall"
     embedding_model: str = "BAAI/bge-small-en-v1.5"

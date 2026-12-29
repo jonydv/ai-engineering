@@ -4,18 +4,52 @@ An incident copilot in the making: retrieval over operational runbooks and Kuber
 
 ## Status
 
-Retrieval runs on real components and is measured. The agent, MCP and gateway parts are still simulated.
+Retrieval, the agent and the MCP server run on real components. The production environment they investigate is simulated: logs, metrics and deployments of 24 generated incidents with a known root cause.
 
 | Area | Today | Planned |
 | --- | --- | --- |
 | Retrieval | PostgreSQL with pgvector and full-text search, RRF, ONNX embeddings and cross-encoder | Tuning driven by evals |
-| Answers | OpenAI-compatible client with verified citations | Real model evaluations |
-| Agents | Scripted responses | Native tool calling |
-| MCP | In-process JSON-RPC imitation, not the protocol | Official MCP SDK |
-| Guardrails | Regex baseline, easy to bypass | Layered permissions, approval and a classifier |
+| Answers | OpenAI-compatible client, verified citations, retrieval gate in CI | Validated model judge and model comparison |
+| Agent | LangGraph agent with native tool calling, human approval and limits | Published resolution rate |
+| MCP | Server on the official SDK over stdio and streamable HTTP | |
+| Guardrails | Regex baseline, easy to bypass | Layered defences and a classifier |
 | Costs | Illustrative prices | Provider usage data |
 
 The gateway does not yet sit in front of the retrieval and agent services.
+
+## Agent and MCP server
+
+```mermaid
+flowchart LR
+    A[Alert] --> M[Model]
+    M -->|read| T[MCP tools]
+    T --> M
+    M -->|rollback| H{Human approves?}
+    H --> T
+    M -->|submit_report| R[Report]
+```
+
+| Tool | Access |
+| --- | --- |
+| `search_runbooks` | Hybrid search over the corpus |
+| `query_logs`, `query_metrics`, `list_deploys` | Database role that can only read |
+| `rollback` | Needs a signed approval token, idempotent |
+
+The approval is enforced by the server, not by the prompt. The token is an HMAC over the incident, service and version. The model never sees that argument: the agent pauses with `interrupt()` and signs only after a person approves. Investigations stop at 8 model calls, 40,000 tokens or 0.10 USD.
+
+```bash
+uv run python scripts/investigate.py disk_full-1
+uv run python -m oncall.mcp_server --incident bad_deploy-1
+uv run python evals/agent/run.py --limit 6
+```
+
+To use the server from an MCP client such as Claude Code, after fetching and indexing the corpus:
+
+```bash
+claude mcp add oncall -- uv run --directory /path/to/repo python -m oncall.mcp_server
+```
+
+Set `APPROVAL_SECRET` to allow rollbacks from an external client. Without it every rollback is rejected.
 
 ## Retrieval results
 
@@ -72,11 +106,12 @@ uv run python evals/answers/label.py score evals/answers/results/<model>.jsonl
 | Path | Content |
 | --- | --- |
 | `src/oncall/retrieval` | Corpus loading, chunking, ingestion, search, citations, metrics |
-| `src/oncall/agent`, `src/oncall/mcp_server` | Tools and agent loop for incident investigation |
+| `src/oncall/agent`, `src/oncall/mcp_server` | LangGraph agent and MCP server |
+| `src/oncall/environment` | Simulated incidents stored in PostgreSQL |
 | `src/oncall/gateway` | Guardrails, response cache, routing |
 | `src/oncall/llm`, `src/oncall/core` | LLM client, settings, token budgeting, traces |
 | `data/corpus` | Corpus manifest and attribution |
-| `evals/` | Retrieval golden set, red-team data, cost comparison |
+| `evals/` | Retrieval, answer and agent evaluations, red team, cost comparison |
 | `labs/llm-internals` | Attention, sampling, KV cache and quantization in NumPy |
 
 ## Quickstart

@@ -17,7 +17,7 @@ from oncall.core.constants import (
     ModelAlias,
     Role,
 )
-from oncall.core.schemas import Message
+from oncall.core.schemas import Message, ToolCallRequest
 from oncall.core.settings import Settings
 from oncall.core.tokens import TokenCounter
 from oncall.llm.pricing import estimate_cost_usd
@@ -46,12 +46,6 @@ class ToolDefinition(BaseModel):
     name: str
     description: str
     parameters: dict[str, Any] = Field(default_factory=dict)
-
-
-class ToolCallRequest(BaseModel):
-    id: str
-    name: str
-    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class LLMRequest(BaseModel):
@@ -111,6 +105,20 @@ def generate_structured(
                 Message(role=Role.USER, content=REPAIR_INSTRUCTION.format(error=error)),
             ]
     raise StructuredOutputError(error)
+
+
+def _to_wire(message: Message) -> dict[str, Any]:
+    wire = message.model_dump(exclude_none=True, exclude={"tool_calls"})
+    if message.tool_calls:
+        wire["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+            }
+            for call in message.tool_calls
+        ]
+    return wire
 
 
 class DeterministicMockLLM:
@@ -185,7 +193,7 @@ class OpenAICompatibleLLM:
     def _payload(self, request: LLMRequest) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "extra_body": self._extra_body,
-            "messages": [m.model_dump(exclude_none=True) for m in request.messages],
+            "messages": [_to_wire(m) for m in request.messages],
             "temperature": request.temperature,
             "top_p": request.top_p,
             "max_tokens": request.max_tokens,
