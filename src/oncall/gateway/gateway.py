@@ -14,6 +14,7 @@ from oncall.gateway.ledger import InMemoryLedger, Usage, UsageLedger
 from oncall.llm.client import LLMRequest, LLMResponse, StreamingLLMProvider
 
 LINE_END = "\n"
+ERROR_LEVEL = "ERROR"
 
 
 class BudgetExceededError(RuntimeError):
@@ -95,13 +96,20 @@ class Gateway:
         self._check_budget()
         emitted: list[str] = []
         pending = ""
-        for delta in self._llm.stream(request):
-            pending += delta
-            complete, separator, rest = pending.rpartition(LINE_END)
-            if separator:
-                pending = rest
-                emitted.append(redact_secrets(complete + separator))
-                yield emitted[-1]
+        parent = {"trace_context": {"trace_id": trace_id}} if trace_id else {}
+        model = self._resolve_model(request.model)
+        try:
+            for delta in self._llm.stream(request):
+                pending += delta
+                complete, separator, rest = pending.rpartition(LINE_END)
+                if separator:
+                    pending = rest
+                    emitted.append(redact_secrets(complete + separator))
+                    yield emitted[-1]
+        except Exception as error:
+            with self._tracer.span("llm_stream", SpanKind.LLM, model=model, **parent) as span:
+                span.update(level=ERROR_LEVEL, status_message=type(error).__name__)
+            raise
         if pending:
             emitted.append(redact_secrets(pending))
             yield emitted[-1]
@@ -109,10 +117,7 @@ class Gateway:
         input_tokens = self._counter.count_messages(request.messages)
         output_tokens = self._counter.count_text(answer)
         self._ledger.add(input_tokens + output_tokens, 0.0)
-        parent = {"trace_context": {"trace_id": trace_id}} if trace_id else {}
-        with self._tracer.span(
-            "llm_stream", SpanKind.LLM, model=self._resolve_model(request.model), **parent
-        ) as span:
+        with self._tracer.span("llm_stream", SpanKind.LLM, model=model, **parent) as span:
             span.update(
                 output=answer,
                 usage_details={"input": input_tokens, "output": output_tokens},

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 from collections.abc import AsyncIterator, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager
@@ -11,7 +12,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from openai import APIError
+from openai import APIError, RateLimitError
 from pydantic import BaseModel, Field
 
 from oncall.agent.graph import IncidentAgent
@@ -34,7 +35,8 @@ MAX_QUESTION_CHARS = 2000
 THREAD_SEPARATOR = ":"
 FEEDBACK_SCORE = "user_feedback"
 SSE_MEDIA_TYPE = "text/event-stream"
-PROVIDER_ERROR = "The model provider failed or is rate limited. Try again later."
+PROVIDER_ERROR = "The model provider failed. Try again later."
+PROVIDER_LIMITED = "The model provider is rate limiting this key. Try again later."
 STATIC_DIR = Path(__file__).parent / "static"
 PAGE_HEADERS = {
     "Content-Security-Policy": "default-src 'self'",
@@ -77,6 +79,7 @@ class Investigation(BaseModel):
     stop_reason: str | None
 
 
+logger = logging.getLogger(__name__)
 INCIDENTS: dict[str, Incident] = {incident.id: incident for incident in generate_incidents()}
 
 
@@ -128,8 +131,16 @@ def _reject_injection(services: Services, question: str) -> None:
 
 @protected.post("/query")
 def query(body: QueryRequest, services: ServicesDep) -> RAGResponse:
-    _reject_injection(services, body.question)
-    return services.pipeline.query(body.question, top_k=body.top_k, search_mode=body.search_mode)
+    with services.tracer.span("query", SpanKind.REQUEST, input=body.question):
+        _reject_injection(services, body.question)
+        return services.pipeline.query(
+            body.question, top_k=body.top_k, search_mode=body.search_mode
+        )
+
+
+def _provider_message(error: APIError) -> str:
+    logger.warning("Model provider failed: %s: %s", type(error).__name__, error.message)
+    return PROVIDER_LIMITED if isinstance(error, RateLimitError) else PROVIDER_ERROR
 
 
 def _event(name: str, data: object) -> str:
@@ -138,8 +149,8 @@ def _event(name: str, data: object) -> str:
 
 @protected.post("/query/stream")
 def query_stream(body: QueryRequest, services: ServicesDep) -> StreamingResponse:
-    _reject_injection(services, body.question)
     with services.tracer.span("answer_question", SpanKind.REQUEST, input=body.question) as span:
+        _reject_injection(services, body.question)
         prepared = services.pipeline.prepare(
             body.question, top_k=body.top_k, search_mode=body.search_mode
         )
@@ -161,8 +172,8 @@ def query_stream(body: QueryRequest, services: ServicesDep) -> StreamingResponse
         except BudgetExceededError as error:
             yield _event("error", str(error))
             return
-        except APIError:
-            yield _event("error", PROVIDER_ERROR)
+        except APIError as error:
+            yield _event("error", _provider_message(error))
             return
         citations, invalid = verify_citations("".join(answer), prepared.hits)
         yield _event(
@@ -271,7 +282,7 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     @app.exception_handler(APIError)
     def provider_failed(request: Request, error: APIError) -> JSONResponse:
-        return JSONResponse({"detail": PROVIDER_ERROR}, status.HTTP_502_BAD_GATEWAY)
+        return JSONResponse({"detail": _provider_message(error)}, status.HTTP_502_BAD_GATEWAY)
 
     app.include_router(public)
     app.include_router(protected)

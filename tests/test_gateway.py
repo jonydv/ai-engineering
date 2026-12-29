@@ -74,16 +74,37 @@ def test_usage_is_persisted_in_postgres(database_url: str):
     ledger.close()
 
 
-def test_model_calls_are_exported_as_traces():
-    exporter = InMemorySpanExporter()
+def _tracer(exporter: InMemorySpanExporter) -> LangfuseTracer:
     settings = Settings(
         langfuse_public_key=f"pk-{uuid4().hex}",
         langfuse_secret_key=SecretStr("sk-test"),
         langfuse_base_url="http://localhost:9",
     )
-    tracer = LangfuseTracer(settings, span_exporter=exporter)
+    return LangfuseTracer(settings, span_exporter=exporter)
+
+
+def test_model_calls_are_exported_as_traces():
+    exporter = InMemorySpanExporter()
+    tracer = _tracer(exporter)
 
     Gateway(DeterministicMockLLM(), tracer=tracer).generate(_request("trace me"))
     tracer.flush()
 
     assert [span.name for span in exporter.get_finished_spans()] == ["llm"]
+
+
+def test_a_failed_stream_is_traced_as_an_error():
+    def fail(request: LLMRequest) -> str:
+        raise ConnectionError
+
+    exporter = InMemorySpanExporter()
+    tracer = _tracer(exporter)
+    gateway = Gateway(DeterministicMockLLM(handler=fail), tracer=tracer)
+
+    with pytest.raises(ConnectionError):
+        list(gateway.stream(_request("boom")))
+    tracer.flush()
+
+    (span,) = exporter.get_finished_spans()
+    assert span.attributes is not None
+    assert "ERROR" in span.attributes.values()

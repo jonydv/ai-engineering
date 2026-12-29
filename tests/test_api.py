@@ -9,6 +9,7 @@ from fakes import citing_llm
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 from openai import APIConnectionError
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import SecretStr
 from test_agents import ScriptedToolLLM, _report, _rollback_arguments
 
@@ -16,7 +17,7 @@ from oncall.agent.constants import REPORT_TOOL
 from oncall.api.main import create_app
 from oncall.api.services import Services
 from oncall.core.settings import Settings
-from oncall.core.tracing import NullTracer
+from oncall.core.tracing import LangfuseTracer, NullTracer
 from oncall.environment.scenarios import generate_incidents
 from oncall.environment.store import EnvironmentStore
 from oncall.gateway.gateway import Gateway
@@ -131,3 +132,24 @@ def test_provider_failures_are_reported_as_bad_gateway(retriever: Retriever, dat
 
     assert answered.status_code == 502
     assert "event: error" in streamed.text
+
+
+def test_a_question_is_a_single_trace(retriever: Retriever, database_url: str):
+    exporter = InMemorySpanExporter()
+    settings = Settings(
+        langfuse_public_key=f"pk-{uuid4().hex}",
+        langfuse_secret_key=SecretStr("sk-test"),
+        langfuse_base_url="http://localhost:9",
+    )
+    tracer = LangfuseTracer(settings, span_exporter=exporter)
+    services = _services(retriever, database_url, citing_llm())
+    services.tracer = tracer
+
+    with TestClient(create_app(services)) as client:
+        client.post("/query/stream", json={"question": "rotate API keys"}, headers=KEY)
+    tracer.flush()
+
+    spans = {span.name: span for span in exporter.get_finished_spans()}
+    parent = spans["guardrail_input"].parent
+    assert parent is not None
+    assert parent.span_id == spans["answer_question"].get_span_context().span_id
