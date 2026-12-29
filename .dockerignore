@@ -1,0 +1,17 @@
+# Never copy secrets or local virtual environments into container images
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+artifacts
+checkpoints
+traces/*.jsonl
+docs
+tests
+*/tests
